@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -170,8 +171,25 @@ func (d *Decoys) backup(gz bool) func(http.ResponseWriter, *http.Request, map[st
 		} else {
 			h.Set("Content-Type", "application/sql")
 		}
+		// A .sql.gz is a bomb for whoever gunzips the file. A plain .sql is
+		// one only for clients that asked for gzip and inflate it themselves.
+		bomb := d.bomb.get()
+		if bomb != nil && !gz {
+			if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+				bomb = nil
+			} else {
+				h.Set("Content-Encoding", "gzip")
+			}
+		}
+		if bomb != nil {
+			h.Set("Content-Length", strconv.Itoa(len(bomb)))
+		}
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodHead {
+			return
+		}
+		if bomb != nil {
+			w.Write(bomb)
 			return
 		}
 		pause := min(max(d.opt.MaxDelay/20, 0), 200*time.Millisecond)

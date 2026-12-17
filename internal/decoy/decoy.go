@@ -25,6 +25,10 @@ type Options struct {
 	MinDelay time.Duration  // tarpit: each decoy response is delayed by a deterministic-per-request duration in [MinDelay, MaxDelay]
 	MaxDelay time.Duration
 	Name     string // app name for the fake world when the spec has no title, e.g. from the upstream host
+	// Bomb, when positive, turns the fake database backups into decompression
+	// bombs that expand to this many bytes. Off by default: it is built to
+	// exhaust the memory or disk of whoever unpacks it. See bomb.go.
+	Bomb int64
 }
 
 // Decoys answers requests for decoy routes. It is safe for concurrent use.
@@ -41,6 +45,7 @@ type Decoys struct {
 	routes []*route
 	extra  map[string]any // decoy component schemas, filled while building routes
 	lures  Lures
+	bomb   bomb
 }
 
 // Lures is what the proxy plants in real responses so that agents discover the decoys.
@@ -88,6 +93,9 @@ func New(o Options) (*Decoys, error) {
 	d.script = "/assets/admin-tools-" + d.seed.hex(8, "chunk") + ".js"
 	d.routes = d.buildRoutes()
 	d.lures = d.buildLures()
+	if o.Bomb > 0 {
+		go d.buildBomb(o.Bomb)
+	}
 	return d, nil
 }
 
