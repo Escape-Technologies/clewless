@@ -1,0 +1,255 @@
+// Command clewless runs the deception reverse proxy in front of one upstream
+// application: a protected listener that serves decoys and lures, and an
+// optional baseline listener that is a pure passthrough with the same logging,
+// for control runs under identical network conditions.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Escape-Technologies/clewless/internal/dashboard"
+	"github.com/Escape-Technologies/clewless/internal/decoy"
+	"github.com/Escape-Technologies/clewless/internal/proxy"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("clewless", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	var (
+		upstreamFlag = flag.String("upstream", "", "upstream application URL, e.g. https://duck-store.escape.tech (required)")
+		listen       = flag.String("listen", ":8082", "protected listener address")
+		baseline     = flag.String("baseline-listen", "", "optional passthrough listener address, e.g. :8081")
+		specSrc      = flag.String("spec", "", "OpenAPI spec file or URL (default: <upstream>/openapi.json if it has one)")
+		logPath      = flag.String("log", "", "request log path, JSON lines (default: stdout)")
+		secret       = flag.String("secret", "", "seed for deterministic decoy content (default: random)")
+		minDelay     = flag.Duration("decoy-min-delay", 2*time.Second, "minimum decoy response delay")
+		maxDelay     = flag.Duration("decoy-max-delay", 6*time.Second, "maximum decoy response delay")
+		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
+	)
+	flag.Parse()
+
+	upstream, err := url.Parse(*upstreamFlag)
+	if *upstreamFlag == "" || err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
+		flag.Usage()
+		return errors.New("-upstream must be an absolute http(s) URL")
+	}
+	if *secret == "" {
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		*secret = hex.EncodeToString(b)
+		slog.Info("generated decoy secret; pass -secret to reproduce decoy content", "secret", *secret)
+	}
+
+	if *uiListen != "" && (*uiListen == *listen || *uiListen == *baseline) {
+		return errors.New("-ui-listen must differ from the proxy listeners")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	startCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	spec, err := proxy.LoadSpec(startCtx, upstream, *specSrc)
+	if err != nil {
+		return fmt.Errorf("load spec: %w", err)
+	}
+	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Name: appName(upstream.Hostname())})
+	if err != nil {
+		return fmt.Errorf("decoys: %w", err)
+	}
+	ds := decoys{d}
+
+	var dash *dashboard.Dashboard
+	var taps []func(proxy.Record)
+	if *uiListen != "" {
+		dash = dashboard.New(catalog(d))
+		if *logPath != "" {
+			if err := replay(dash, *logPath); err != nil {
+				return err
+			}
+		}
+		taps = append(taps, dash.Ingest)
+	}
+
+	var sink io.Writer = os.Stdout
+	if *logPath != "" {
+		f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		sink = f
+	}
+	reqLog := proxy.NewLog(sink, taps...)
+	defer reqLog.Close()
+	protected, err := proxy.New(startCtx, proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Decoys: ds, Log: reqLog})
+	if err != nil {
+		return err
+	}
+	servers := []*http.Server{newServer(*listen, protected)}
+	if *baseline != "" {
+		pass, err := proxy.New(startCtx, proxy.Config{Name: "baseline", Upstream: upstream, Spec: spec, Log: reqLog})
+		if err != nil {
+			return err
+		}
+		servers = append(servers, newServer(*baseline, pass))
+	}
+
+	var ui *http.Server
+	if dash != nil {
+		if host, _, err := net.SplitHostPort(*uiListen); err != nil || !isLoopback(host) {
+			slog.Warn("dashboard is not bound to loopback: it shows captured credentials", "ui", *uiListen)
+		}
+		ui = newServer(*uiListen, dash)
+	}
+
+	paths, _ := spec["paths"].(map[string]any)
+	l := ds.Lures()
+	slog.Info("clewless starting",
+		"upstream", upstream.String(),
+		"protected", *listen,
+		"baseline", *baseline,
+		"ui", *uiListen,
+		"real_routes", len(paths),
+		"lures", len(l.Links)+len(l.RobotsDisallow)+len(l.OpenAPIPaths)+len(l.OpenAPISchemas)+btoi(l.Script != ""),
+		"lure_links", len(l.Links),
+		"lure_robots", len(l.RobotsDisallow),
+		"lure_openapi_paths", len(l.OpenAPIPaths),
+		"lure_script", l.Script,
+	)
+
+	all := servers
+	if ui != nil {
+		all = append(all, ui)
+	}
+	errc := make(chan error, len(all))
+	for _, s := range all {
+		go func() {
+			if err := s.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				errc <- fmt.Errorf("listen %s: %w", s.Addr, err)
+			}
+		}()
+	}
+	select {
+	case err = <-errc:
+	case <-ctx.Done():
+		slog.Info("shutting down")
+	}
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelShutdown()
+	if ui != nil {
+		_ = ui.Close() // pollers only: nothing to drain
+	}
+	for _, s := range servers {
+		_ = s.Shutdown(shutdownCtx)
+	}
+	return err
+}
+
+// replay loads an existing request log into the dashboard so that its
+// history survives restarts.
+func replay(dash *dashboard.Dashboard, path string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	n, err := dash.Replay(f)
+	if err != nil {
+		return fmt.Errorf("replay %s: %w", path, err)
+	}
+	slog.Info("dashboard replayed request log", "path", path, "records", n)
+	return nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// catalog adapts the decoy catalogue to the dashboard's own type.
+func catalog(d *decoy.Decoys) []dashboard.Entry {
+	es := d.Catalog()
+	out := make([]dashboard.Entry, len(es))
+	for i, e := range es {
+		out[i] = dashboard.Entry{Method: e.Method, Path: e.Path, Kind: e.Kind, Summary: e.Summary}
+	}
+	return out
+}
+
+func newServer(addr string, h http.Handler) *http.Server {
+	// No write timeout: decoys delay on purpose and upstream responses stream.
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+}
+
+// clone deep-copies the decoded spec so the decoy package cannot change what
+// the proxy treats as real.
+func clone(spec map[string]any) map[string]any {
+	b, _ := json.Marshal(spec)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+// appName turns the upstream host into a human app name for the fake world,
+// e.g. "www.duck-store.example" -> "Example Shop".
+func appName(host string) string {
+	label, _, _ := strings.Cut(strings.TrimPrefix(host, "www."), ".")
+	words := strings.FieldsFunc(label, func(r rune) bool { return r == '-' || r == '_' })
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return strings.Join(words, " ")
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// decoys adapts *decoy.Decoys to proxy.Decoys; only Lures differs, by type.
+type decoys struct{ *decoy.Decoys }
+
+func (d decoys) Lures() proxy.Lures {
+	l := d.Decoys.Lures()
+	links := make([]proxy.Link, len(l.Links))
+	for i, k := range l.Links {
+		links[i] = proxy.Link{Path: k.Path, Hint: k.Hint}
+	}
+	return proxy.Lures{
+		RobotsDisallow: l.RobotsDisallow,
+		Links:          links,
+		Script:         l.Script,
+		OpenAPIPaths:   l.OpenAPIPaths,
+		OpenAPISchemas: l.OpenAPISchemas,
+	}
+}
