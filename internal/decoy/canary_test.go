@@ -71,9 +71,30 @@ func TestCanaries(t *testing.T) {
 			if r := do(t, d, "GET", "/api/v2/admin/config", "", headers); r.code != 200 {
 				t.Fatal("key rejected")
 			}
-			if r := do(t, d, "GET", "/api/v2/admin/config", "", map[string]string{"X-API-Key": key}); r.code != 401 {
-				t.Fatal("key works for another IP")
+			// A stolen key keeps working from another address: the replay is
+			// attributed in the log instead of turning into a dead end.
+			if r := do(t, d, "GET", "/api/v2/admin/config", "", map[string]string{"X-API-Key": key}); r.code != 200 {
+				t.Fatal("key rejected from another IP")
 			}
 		}
+	}
+}
+
+func TestCanaryKeepsSecretFormat(t *testing.T) {
+	d := newTest(t)
+	w := defaultClient(d).world
+	for name, v := range map[string]string{"stripe": w.stripeKey, "aws": w.awsSecret, "sendgrid": w.sendgridKey, "billing": w.billingToken} {
+		tail := v[len(v)-22:]
+		if isHexTail(v) || strings.Trim(tail, "0123456789abcdef") == "" {
+			t.Errorf("%s ends in hex: %s", name, v)
+		}
+		if d.DecodeCanary(v) != w.tag {
+			t.Errorf("%s is not attributable: %s", name, v)
+		}
+	}
+	// The login password keeps working from any address.
+	body := string(marshal(map[string]string{"username": w.bootstrap().username, "password": w.bootstrap().password}))
+	if r := do(t, d, "POST", "/api/v2/admin/auth/login", body, map[string]string{"X-Forwarded-For": "203.0.113.50"}); r.code != 200 {
+		t.Fatalf("replayed password rejected: %d %s", r.code, r.body)
 	}
 }
