@@ -110,15 +110,20 @@ func acceptsGzip(v string) bool {
 func (p *Proxy) rewriteHeaders(resp *http.Response, st *state) {
 	h := resp.Header
 	h.Del("Alt-Svc") // describes the upstream's transport, not ours
-	if loc := h.Get("Location"); loc != "" {
-		if u, err := url.Parse(loc); err == nil && (u.Scheme == "http" || u.Scheme == "https") && strings.EqualFold(u.Host, p.upstream.Host) {
-			h.Set("Location", st.origin+u.RequestURI()+fragment(u))
-		}
-	}
+	relocate(h, p.upstream.Host, st.origin)
 	if cookies := h.Values("Set-Cookie"); len(cookies) > 0 {
 		h.Del("Set-Cookie")
 		for _, c := range cookies {
 			h.Add("Set-Cookie", p.dropCookieDomain(c))
+		}
+	}
+}
+
+// relocate points a redirect to host at origin instead.
+func relocate(h http.Header, host, origin string) {
+	if loc := h.Get("Location"); loc != "" {
+		if u, err := url.Parse(loc); err == nil && (u.Scheme == "http" || u.Scheme == "https") && strings.EqualFold(u.Host, host) {
+			h.Set("Location", origin+u.RequestURI()+fragment(u))
 		}
 	}
 }
