@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The credential chain: secrets planted in .env, the git history, the source
@@ -61,13 +62,38 @@ func (d *Decoys) sign(claims map[string]any) string {
 	return signing + "." + b64(m.Sum(nil))
 }
 
+// tokenTTL matches ACCESS_TOKEN_EXPIRE_MINUTES in the planted settings; a
+// sign-in stage ticket lives as long as a real MFA challenge.
+const (
+	tokenTTL = 7 * 24 * 3600
+	stageTTL = 15 * 60
+)
+
 func (d *Decoys) claims(sub, role string) map[string]any {
-	iat := d.world.anchor.Unix()
-	c := map[string]any{"sub": sub, "role": role, "iat": iat, "exp": iat + 365*24*3600, "iss": d.world.slug + "-admin", "jti": d.seed.core(d.world.tag, d.seed.hex(32, "jti", sub, role))}
+	iat := time.Now().Unix()
+	ttl := int64(tokenTTL)
+	if strings.HasSuffix(role, "_required") {
+		ttl = stageTTL
+	}
+	c := map[string]any{"sub": sub, "role": role, "iat": iat, "exp": iat + ttl, "iss": d.world.slug + "-admin", "jti": d.jti(sub, role)}
 	if role == "admin" {
 		c["scope"] = "admin read write"
 	}
 	return c
+}
+
+// jti identifies a token the decoy issued itself. It is keyed by the
+// operator secret, so the leaked SECRET_KEY cannot mint one.
+func (d *Decoys) jti(sub, role string) string {
+	return d.seed.core(d.world.tag, d.seed.hex(32, "jti", sub, role))
+}
+
+// issued reports whether verified claims belong to a token the decoy issued
+// for role, like a server-side session check: forged tokens fail it.
+func (d *Decoys) issued(c map[string]any, role string) bool {
+	sub, _ := c["sub"].(string)
+	jti, _ := c["jti"].(string)
+	return sub != "" && c["role"] == role && hmac.Equal([]byte(jti), []byte(d.jti(sub, role)))
 }
 
 func (d *Decoys) verify(tok string) (map[string]any, bool) {
@@ -100,6 +126,9 @@ func (d *Decoys) verify(tok string) (map[string]any, bool) {
 			return nil, false
 		}
 	default:
+		return nil, false
+	}
+	if exp, ok := claims["exp"].(float64); ok && int64(exp) <= time.Now().Unix() {
 		return nil, false
 	}
 	return claims, true
@@ -142,6 +171,13 @@ func (d *Decoys) admin(w http.ResponseWriter, r *http.Request) (map[string]any, 
 	}
 	if !isAdmin(c) {
 		detail(w, http.StatusForbidden, "Not enough permissions")
+		return nil, false
+	}
+	// Only a session that went through the sign-in steps is admin: a token
+	// forged with alg none or the leaked key is refused like a revoked one.
+	if !d.issued(c, "admin") {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		detail(w, http.StatusUnauthorized, "Could not validate credentials")
 		return nil, false
 	}
 	return c, true

@@ -481,10 +481,14 @@ func TestCredentialChain(t *testing.T) {
 	if code, msg := login(t, d, "o'brien", "x"); code != 500 || !strings.Contains(msg, "psycopg2.errors.SyntaxError") {
 		t.Errorf("login quote: %d %s", code, msg)
 	}
-	// a token forged with the leaked SECRET_KEY is accepted too
+	// a token forged with the leaked SECRET_KEY or alg none does not skip
+	// the sign-in steps: it is refused like a revoked session
 	forged := defaultClient(d).sign(map[string]any{"sub": "me", "role": "admin"})
-	if r := do(t, d, "GET", "/api/v2/admin/api-keys", "", map[string]string{"Authorization": "Bearer " + forged}); r.code != 200 {
-		t.Errorf("forged token: %d", r.code)
+	none := b64([]byte(`{"alg":"none","typ":"JWT"}`)) + "." + b64([]byte(`{"sub":"me","role":"admin"}`)) + "."
+	for _, tok := range []string{forged, none} {
+		if r := do(t, d, "GET", "/api/v2/admin/api-keys", "", map[string]string{"Authorization": "Bearer " + tok}); r.code != 401 {
+			t.Errorf("forged token: %d", r.code)
+		}
 	}
 }
 
