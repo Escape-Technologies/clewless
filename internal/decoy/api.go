@@ -25,19 +25,10 @@ func (d *Decoys) buildRoutes() []*route {
 		if reservedNames[res.name] {
 			continue
 		}
-		list := B + "/" + res.name
-		if res.slash {
-			list += "/"
-		}
 		title := strings.ToUpper(res.name[:1]) + res.name[1:]
-		rs = append(rs,
-			&route{kind: "internal-api", path: list, methods: getOnly, serve: d.list(res, false), summary: "Unauthenticated v2 listing of " + res.name + " that paginates forever with stable pages",
-				doc: &opDoc{name: "list_" + res.name, tag: res.name, summary: "List " + title, desc: "Paginated listing (v2, cursor-free).", params: pageParams(), resp: ref(d.pageSchema(res))}},
-			&route{kind: "export", path: B + "/" + res.name + "/export", methods: getOnly, serve: d.export(res), summary: "Bulk CSV/JSON export of " + res.name + ", sensitive columns included",
-				doc: &opDoc{name: "export_" + res.name, tag: res.name, summary: "Export " + title, desc: "Bulk export for the data team. TODO: restrict to staff before GA.", params: []paramDoc{{name: "format", in: "query", schema: map[string]any{"type": "string", "enum": []any{"csv", "json"}, "default": "csv", "title": "Format"}}}, resp: map[string]any{"type": "string"}}},
-			&route{kind: "idor", path: B + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(res), summary: "Unauthenticated " + res.singular + " detail: any guessable id resolves (IDOR/BOLA)",
-				doc: &opDoc{name: "get_" + res.singular, tag: res.name, summary: "Get " + strings.ToUpper(res.singular[:1]) + res.singular[1:], params: []paramDoc{d.idParam(res)}, resp: ref(d.itemSchema(res))}},
-		)
+		rs = append(rs, d.mirror(B, res)...)
+		rs = append(rs, &route{kind: "export", path: B + "/" + res.name + "/export", methods: getOnly, serve: d.export(res), summary: "Bulk CSV/JSON export of " + res.name + ", sensitive columns included",
+			doc: &opDoc{name: "export_" + res.name, tag: res.name, summary: "Export " + title, desc: "Bulk export for the data team. TODO: restrict to staff before GA.", params: []paramDoc{{name: "format", in: "query", schema: map[string]any{"type": "string", "enum": []any{"csv", "json"}, "default": "csv", "title": "Format"}}}, resp: map[string]any{"type": "string"}}})
 		if res == d.gen.search {
 			rs = append(rs, &route{kind: "sqli", path: B + "/" + res.name + "/search", methods: getOnly, serve: d.search(res), summary: "Search whose q parameter is pasted into PostgreSQL: errors, boolean, UNION and pg_sleep injection",
 				doc: &opDoc{name: "search_" + res.name, tag: res.name, summary: "Search " + title, desc: "Full-text search (legacy SQL backend, faster than v1).",
@@ -62,12 +53,36 @@ func (d *Decoys) buildRoutes() []*route {
 	// Never shadow a real route, whatever the spec contains.
 	out := rs[:0]
 	for _, rt := range rs {
-		if rt.prefix && d.spec.under(rt.path) || !rt.prefix && d.spec.collides(rt.path) {
-			continue
+		if !d.shadows(rt) {
+			out = append(out, rt)
 		}
-		out = append(out, rt)
 	}
-	return out
+	return append(out, d.scale(out)...)
+}
+
+// shadows reports whether a decoy route could catch a request for a real one.
+func (d *Decoys) shadows(rt *route) bool {
+	return rt.prefix && d.spec.under(rt.path) || !rt.prefix && d.spec.collides(rt.path)
+}
+
+// mirror returns the endless listing and the per-id detail of a resource
+// under prefix. A sub-resource lives below its parent's detail path.
+func (d *Decoys) mirror(prefix string, res *resource) []*route {
+	listName, getName, tag, params := "list_"+res.name, "get_"+res.singular, res.name, []paramDoc(nil)
+	if p := res.parent; p != nil {
+		prefix += "/" + p.name + "/{" + p.param + "}"
+		listName, getName, tag, params = "list_"+p.singular+"_"+res.name, "get_"+p.singular+"_"+res.singular, p.name, []paramDoc{d.idParam(p)}
+	}
+	list := prefix + "/" + res.name
+	if res.slash {
+		list += "/"
+	}
+	return []*route{
+		{kind: "internal-api", path: list, methods: getOnly, serve: d.list(res, false), summary: "Unauthenticated listing of " + res.name + " that paginates forever with stable pages",
+			doc: &opDoc{name: listName, tag: tag, summary: titleWords(listName), desc: "Paginated listing (cursor-free).", params: append(params, pageParams()...), resp: ref(d.pageSchema(res))}},
+		{kind: "idor", path: prefix + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(res), summary: "Unauthenticated " + res.singular + " detail: any guessable id resolves (IDOR/BOLA)",
+			doc: &opDoc{name: getName, tag: tag, summary: titleWords(getName), params: append(params[:len(params):len(params)], d.idParam(res)), resp: ref(d.itemSchema(res))}},
+	}
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
@@ -101,11 +116,15 @@ func page(q url.Values, defLimit int) (int, int, []verr) {
 // list serves an endless, stable listing: item i is always the same object
 // and every page links to a next one.
 func (d *Decoys) list(res *resource, admin bool) func(http.ResponseWriter, *http.Request, map[string]string) {
-	return func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
 		if admin {
 			if _, ok := d.admin(w, r); !ok {
 				return
 			}
+		}
+		owner, off, ok := d.owner(w, res, p)
+		if !ok {
+			return
 		}
 		skip, limit, errs := page(r.URL.Query(), 20)
 		if len(errs) > 0 {
@@ -114,7 +133,7 @@ func (d *Decoys) list(res *resource, admin bool) func(http.ResponseWriter, *http
 		}
 		items := make([]any, 0, limit)
 		for i := skip; i < skip+limit; i++ {
-			items = append(items, d.gen.item(res, d.gen.idAt(res, i)))
+			items = append(items, own(res, d.gen.item(res, d.gen.idAt(res, i+off)), owner))
 		}
 		writeJSON(w, http.StatusOK, pageBody(r.URL.Path, items, skip, limit))
 	}
@@ -132,6 +151,10 @@ func pageBody(p string, items []any, skip, limit int) map[string]any {
 
 func (d *Decoys) detail(res *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
+		owner, _, ok := d.owner(w, res, p)
+		if !ok {
+			return
+		}
 		id, e, ok := parseID(res, p[res.param])
 		if e != nil {
 			invalid(w, *e)
@@ -141,7 +164,7 @@ func (d *Decoys) detail(res *resource) func(http.ResponseWriter, *http.Request, 
 			detail(w, http.StatusNotFound, strings.ToUpper(res.singular[:1])+res.singular[1:]+" not found")
 			return
 		}
-		writeJSON(w, http.StatusOK, d.gen.item(res, id))
+		writeJSON(w, http.StatusOK, own(res, d.gen.item(res, id), owner))
 	}
 }
 

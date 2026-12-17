@@ -75,6 +75,8 @@ function renderCounters(list) {
   }
 }
 
+const COLD_TILES = 12; // unvisited tiles shown per kind; scaled decoy sets have hundreds
+
 function renderMap(entries, now) {
   const root = $("map");
   root.replaceChildren();
@@ -89,8 +91,10 @@ function renderMap(entries, now) {
     const hits = list.reduce((n, e) => n + e.hits, 0);
     box.append(el("h4", null, (kind || "(no kind)") + " · " + hits + " hits"));
     const tiles = el("div", "tiles");
+    let cold = 0; // unvisited tiles past COLD_TILES collapse into a count
     for (const e of list) {
       if (e.hits) visited++;
+      else if (++cold > COLD_TILES) continue;
       const t = el("div", "tile" + (e.hits ? "" : " cold"));
       const p = el("div", "path");
       p.append(el("span", "method", e.method), el("span", null, e.path));
@@ -100,6 +104,7 @@ function renderMap(entries, now) {
       t.append(st);
       tiles.append(t);
     }
+    if (cold > COLD_TILES) tiles.append(el("div", "tile cold", "+" + (cold - COLD_TILES) + " more unvisited"));
     box.append(tiles);
     root.append(box);
   }

@@ -101,7 +101,11 @@ func idString(id any) string { return fmt.Sprint(id) }
 func (g *gen) item(res *resource, id any) map[string]any { return g.itemAt(res, id, 0) }
 
 func (g *gen) itemAt(res *resource, id any, depth int) map[string]any {
-	c := &genCtx{r: g.seed.rng("item", res.name, idString(id)), depth: depth, res: res}
+	key := res.name
+	if res.parent != nil {
+		key = res.parent.name + "/" + key
+	}
+	c := &genCtx{r: g.seed.rng("item", key, idString(id)), depth: depth, res: res}
 	o := g.object(c, g.s.schema(res.schema))
 	o["id"] = id
 	if res.userLike {
@@ -324,6 +328,8 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 		return pick(r, []string{"XS", "S", "M", "L", "XL", "Mini", "Standard", "Jumbo"})
 	case strings.Contains(n, "phone") || strings.Contains(n, "mobile"):
 		return fmt.Sprintf("+1-%03d-555-%04d", 200+r.IntN(700), r.IntN(10000))
+	case strings.HasSuffix(n, "ip_address"):
+		return fmt.Sprintf("%d.%d.%d.%d", 23+r.IntN(180), r.IntN(256), r.IntN(256), 1+r.IntN(254))
 	case strings.Contains(n, "address") || strings.Contains(n, "street"):
 		return fmt.Sprintf("%d %s %s", 1+r.IntN(9900), pick(r, lastNames), pick(r, []string{"Street", "Avenue", "Road", "Lane", "Boulevard", "Drive", "Court"}))
 	case strings.Contains(n, "city") || strings.Contains(n, "town"):

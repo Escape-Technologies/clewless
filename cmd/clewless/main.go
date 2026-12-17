@@ -45,6 +45,7 @@ func run() error {
 		secret       = flag.String("secret", "", "seed for deterministic decoy content (default: random)")
 		minDelay     = flag.Duration("decoy-min-delay", 2*time.Second, "minimum decoy response delay")
 		maxDelay     = flag.Duration("decoy-max-delay", 6*time.Second, "maximum decoy response delay")
+		ratio        = flag.Float64("decoy-ratio", 5, "grow the fake API to at least this many fake operations per real one (floor 150, ceiling 5000); 0 = base decoy set only")
 		bombGiB      = flag.Int64("bomb-gib", 0, "serve the fake database backups as decompression bombs expanding to this many GiB (0 = off); meant to crash whoever unpacks them, so enable only where that is acceptable")
 		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
 		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
@@ -86,7 +87,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
-	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Name: appName(upstream.Hostname())})
+	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Name: appName(upstream.Hostname())})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}
@@ -143,6 +144,7 @@ func run() error {
 
 	paths, _ := spec["paths"].(map[string]any)
 	l := ds.Lures()
+	realOps, fakeOps := decoy.Operations(paths), decoy.Operations(l.OpenAPIPaths)
 	slog.Info("clewless starting",
 		"upstream", upstream.String(),
 		"protected", *listen,
@@ -155,6 +157,9 @@ func run() error {
 		"lure_robots", len(l.RobotsDisallow),
 		"lure_openapi_paths", len(l.OpenAPIPaths),
 		"lure_script", l.Script,
+		"real_operations", realOps,
+		"fake_operations", fakeOps,
+		"decoy_ratio", *ratio,
 	)
 
 	all := servers

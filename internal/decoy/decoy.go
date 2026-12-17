@@ -29,6 +29,10 @@ type Options struct {
 	// bombs that expand to this many bytes. Off by default: it is built to
 	// exhaust the memory or disk of whoever unpacks it. See bomb.go.
 	Bomb int64
+	// Ratio, when positive, grows the decoy API until it documents at least
+	// Ratio times the upstream's real operations (within [150, 5000]), with
+	// sub-resources and extra namespaces. Zero keeps the base decoy set.
+	Ratio float64
 }
 
 // Decoys answers requests for decoy routes. It is safe for concurrent use.
@@ -81,7 +85,8 @@ func New(o Options) (*Decoys, error) {
 	if title == "" {
 		title = "App"
 	}
-	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s}
+	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s, extra: map[string]any{}}
+	s.synth = d.extra
 	d.world = newWorld(d.seed, title)
 	d.gen = newGen(s, d.world, d.seed)
 	d.base = d.namespace()
