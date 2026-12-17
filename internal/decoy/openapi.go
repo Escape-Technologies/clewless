@@ -145,8 +145,7 @@ func (d *Decoys) itemSchema(res *resource) string {
 	return d.addSchema(res.schema+"V2", obj(append(req, "hashed_password"), props))
 }
 
-func (d *Decoys) pageSchema(res *resource) string {
-	item := d.itemSchema(res)
+func (d *Decoys) pageSchema(item string) string {
 	return d.addSchema("Page_"+item+"_", obj([]string{"items", "skip", "limit", "has_more"}, map[string]any{
 		"items":    map[string]any{"type": "array", "items": ref(item), "title": "Items"},
 		"skip":     integer("Skip"),
@@ -197,7 +196,11 @@ func (d *Decoys) named(n string) string {
 
 func (d *Decoys) buildLures() Lures {
 	paths := map[string]any{}
+	robots := []string{d.base + "/admin/", d.base + "/internal/", "/backups/", "/.git/"}
 	for _, rt := range d.routes {
+		if rt.kind == "not-found" && rt.prefix && rt.path != d.base {
+			robots = append(robots, rt.path+"/")
+		}
 		if rt.doc == nil {
 			continue
 		}
@@ -239,7 +242,7 @@ func (d *Decoys) buildLures() Lures {
 	}
 	links = append(links, d.featureLinks()...)
 	return Lures{
-		RobotsDisallow: []string{B + "/admin/", B + "/internal/", "/backups/", "/.git/"},
+		RobotsDisallow: robots,
 		Links:          links,
 		Script:         d.script,
 		OpenAPIPaths:   paths,
