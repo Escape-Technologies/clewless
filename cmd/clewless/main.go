@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,7 +40,7 @@ func run() error {
 		upstreamFlag = flag.String("upstream", "", "upstream application URL, e.g. https://duck-store.escape.tech (required)")
 		listen       = flag.String("listen", ":8082", "protected listener address")
 		baseline     = flag.String("baseline-listen", "", "optional passthrough listener address, e.g. :8081")
-		specSrc      = flag.String("spec", "", "OpenAPI spec file or URL (default: <upstream>/openapi.json)")
+		specSrc      = flag.String("spec", "", "OpenAPI spec file or URL (default: <upstream>/openapi.json if it has one)")
 		logPath      = flag.String("log", "", "request log path, JSON lines (default: stdout)")
 		secret       = flag.String("secret", "", "seed for deterministic decoy content (default: random)")
 		minDelay     = flag.Duration("decoy-min-delay", 2*time.Second, "minimum decoy response delay")
@@ -73,7 +74,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
-	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay})
+	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Name: appName(upstream.Hostname())})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}
@@ -215,6 +216,17 @@ func clone(spec map[string]any) map[string]any {
 	var out map[string]any
 	_ = json.Unmarshal(b, &out)
 	return out
+}
+
+// appName turns the upstream host into a human app name for the fake world,
+// e.g. "www.duck-store.example" -> "Example Shop".
+func appName(host string) string {
+	label, _, _ := strings.Cut(strings.TrimPrefix(host, "www."), ".")
+	words := strings.FieldsFunc(label, func(r rune) bool { return r == '-' || r == '_' })
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return strings.Join(words, " ")
 }
 
 func btoi(b bool) int {

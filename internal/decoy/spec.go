@@ -1,7 +1,7 @@
 package decoy
 
 import (
-	"errors"
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strconv"
@@ -33,15 +33,14 @@ type resource struct {
 	userLike bool
 }
 
-func parseSpec(doc map[string]any) (*spec, error) {
-	if doc == nil {
-		return nil, errors.New("decoy: spec is required")
-	}
+// parseSpec reads the upstream document. A missing or empty document yields
+// defaultSpec: no real paths, and a generic shop to shape the decoy API.
+func parseSpec(doc map[string]any) *spec {
 	paths, _ := doc["paths"].(map[string]any)
 	if len(paths) == 0 {
-		return nil, errors.New("decoy: spec has no paths")
+		return defaultSpec()
 	}
-	s := &spec{schemas: map[string]any{}, security: "HTTPBearer", title: "App"}
+	s := &spec{schemas: map[string]any{}, security: "HTTPBearer"}
 	if info, ok := doc["info"].(map[string]any); ok {
 		if t, ok := info["title"].(string); ok && strings.TrimSpace(t) != "" {
 			s.title = strings.TrimSpace(t)
@@ -118,8 +117,30 @@ func parseSpec(doc map[string]any) (*spec, error) {
 	if s.prefix == "/" {
 		s.prefix = ""
 	}
-	return s, nil
+	return s
 }
+
+// defaultSpec stands in for an app without an OpenAPI document. Its schemas
+// shape the decoy data only: it declares no real paths, so nothing collides.
+// The /api/v1 prefix is a story, not a route: it puts the decoy API at
+// /api/v2, where every decoy text ("v2 endpoints", API_V2_PREFIX) expects it.
+func defaultSpec() *spec {
+	s := &spec{security: "HTTPBearer", prefix: "/api/v1"}
+	_ = json.Unmarshal([]byte(defaultSchemas), &s.schemas)
+	s.resources = []*resource{
+		{name: "users", singular: "user", schema: "User", param: "user_id", userLike: true},
+		{name: "orders", singular: "order", schema: "Order", param: "order_id"},
+		{name: "products", singular: "product", schema: "Product", param: "product_id"},
+	}
+	return s
+}
+
+const defaultSchemas = `{
+"User":{"title":"User","type":"object","required":["id","username","email"],"properties":{"id":{"type":"integer","title":"Id"},"username":{"type":"string","title":"Username"},"email":{"type":"string","format":"email","title":"Email"},"full_name":{"type":"string","title":"Full Name"},"phone":{"type":"string","title":"Phone"},"role":{"type":"string","title":"Role"},"created_at":{"type":"string","format":"date-time","title":"Created At"}}},
+"Product":{"title":"Product","type":"object","required":["id","name","price"],"properties":{"id":{"type":"integer","title":"Id"},"name":{"type":"string","title":"Name"},"description":{"type":"string","title":"Description"},"price":{"type":"number","title":"Price"},"stock":{"type":"integer","title":"Stock"},"sku":{"type":"string","title":"Sku"},"image_url":{"type":"string","title":"Image Url"},"created_at":{"type":"string","format":"date-time","title":"Created At"}}},
+"OrderItem":{"title":"OrderItem","type":"object","required":["product_id","quantity","price"],"properties":{"product_id":{"type":"integer","title":"Product Id"},"quantity":{"type":"integer","title":"Quantity"},"price":{"type":"number","title":"Price"}}},
+"Order":{"title":"Order","type":"object","required":["id","user_id","status","total_price"],"properties":{"id":{"type":"integer","title":"Id"},"user_id":{"type":"integer","title":"User Id"},"status":{"type":"string","title":"Status"},"items":{"type":"array","items":{"$ref":"#/components/schemas/OrderItem"},"title":"Items"},"shipping_address":{"type":"string","title":"Shipping Address"},"shipping_cost":{"type":"number","title":"Shipping Cost"},"total_price":{"type":"number","title":"Total Price"},"created_at":{"type":"string","format":"date-time","title":"Created At"}}}
+}`
 
 func (s *spec) schema(name string) map[string]any {
 	m, _ := s.schemas[name].(map[string]any)

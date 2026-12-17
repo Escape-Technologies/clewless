@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,6 +58,7 @@ type Proxy struct {
 	routes   *routes
 	decoys   Decoys
 	lures    *lures
+	robots   []byte // served at /robots.txt when the upstream has none
 	rp       *httputil.ReverseProxy
 	log      *Log
 }
@@ -93,6 +96,9 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 			return nil, err
 		}
 		p.lures = renderLures(c.Decoys.Lures())
+		if !p.routes.robots && len(p.lures.robots) > 0 {
+			p.robots = injectRobots([]byte("User-agent: *\n"), p.lures.robots)
+		}
 	}
 	p.rp = &httputil.ReverseProxy{
 		Rewrite:        p.rewriteRequest,
@@ -129,14 +135,25 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Real routes win: API templates go upstream untouched before any decoy
 	// is consulted, and other claimed paths are checked against the upstream.
+	// A synthesized robots.txt is a lure like an injected one, not a decoy:
+	// crawlers fetch it routinely.
 	api := p.routes.isAPI(r.URL.Path)
-	if !api && p.decoys != nil && p.decoys.Handles(r) && !p.routes.isReal(r.Context(), r.URL.Path) {
+	switch {
+	case p.robots != nil && r.URL.Path == "/robots.txt" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		entry.Class, entry.Kind = "lure", "robots"
+		rec.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		rec.Header().Set("Content-Length", strconv.Itoa(len(p.robots)))
+		rec.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			rec.Write(p.robots)
+		}
+	case !api && p.decoys != nil && p.decoys.Handles(r) && !p.routes.isReal(r.Context(), r.URL.Path):
 		entry.Class, entry.Kind = "decoy", p.decoys.Kind(r)
 		entry.Body = peekBody(r)
 		entry.Auth = clip(r.Header.Get("Authorization"))
 		entry.Cookie = clip(r.Header.Get("Cookie"))
 		p.decoys.ServeHTTP(rec, r)
-	} else {
+	default:
 		st.document = !api
 		p.rp.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
 		entry.Class = "real"
@@ -278,21 +295,32 @@ func (r *recorder) Flush() {
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // LoadSpec reads the upstream OpenAPI document from src (a file path or an
-// http(s) URL), or from the upstream's /openapi.json when src is empty.
+// http(s) URL), or from the upstream's /openapi.json when src is empty. An
+// upstream without a usable document is not an error: LoadSpec logs a warning
+// and returns an empty spec, so nothing is treated as an API route.
 func LoadSpec(ctx context.Context, upstream *url.URL, src string) (map[string]any, error) {
+	if src != "" {
+		return readSpec(ctx, src)
+	}
+	u := *upstream
+	u.Path = strings.TrimSuffix(u.Path, "/") + specPath
+	spec, err := readSpec(ctx, u.String())
+	if err != nil {
+		slog.Warn("upstream publishes no OpenAPI document; continuing without a spec", "err", err)
+		return map[string]any{"paths": map[string]any{}}, nil
+	}
+	return spec, nil
+}
+
+func readSpec(ctx context.Context, src string) (map[string]any, error) {
 	var raw []byte
-	if src != "" && !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
+	if !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
 		b, err := os.ReadFile(src)
 		if err != nil {
 			return nil, err
 		}
 		raw = b
 	} else {
-		if src == "" {
-			u := *upstream
-			u.Path = strings.TrimSuffix(u.Path, "/") + specPath
-			src = u.String()
-		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
 		if err != nil {
 			return nil, err

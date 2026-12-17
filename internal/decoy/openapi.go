@@ -1,9 +1,12 @@
 package decoy
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
 )
+
+const specPath = "/openapi.json"
 
 // opDoc documents a decoy route in the merged OpenAPI document, in the shape
 // FastAPI generates so the decoy surface reads as part of the same API.
@@ -241,4 +244,25 @@ func (d *Decoys) buildLures() Lures {
 		OpenAPIPaths:   paths,
 		OpenAPISchemas: schemas,
 	}
+}
+
+// openapi serves the decoy API's own document when the upstream has none: the
+// lure paths and schemas, plus the default schemas they reference.
+func (d *Decoys) openapi(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+	schemas := map[string]any{}
+	for k, v := range d.spec.schemas {
+		schemas[k] = v
+	}
+	for k, v := range d.lures.OpenAPISchemas {
+		schemas[k] = v
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"openapi": "3.1.0",
+		"info":    map[string]any{"title": d.world.title + " API", "version": d.world.version},
+		"paths":   d.lures.OpenAPIPaths,
+		"components": map[string]any{
+			"schemas":         schemas,
+			"securitySchemes": map[string]any{d.spec.security: map[string]any{"type": "http", "scheme": "bearer"}},
+		},
+	})
 }

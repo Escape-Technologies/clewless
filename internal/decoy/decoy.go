@@ -24,6 +24,7 @@ type Options struct {
 	Secret   []byte         // seed; all generated content must be a deterministic function of (Secret, request)
 	MinDelay time.Duration  // tarpit: each decoy response is delayed by a deterministic-per-request duration in [MinDelay, MaxDelay]
 	MaxDelay time.Duration
+	Name     string // app name for the fake world when the spec has no title, e.g. from the upstream host
 }
 
 // Decoys answers requests for decoy routes. It is safe for concurrent use.
@@ -57,8 +58,9 @@ type Link struct {
 	Hint string // short developer-style note usable in an HTML comment, e.g. "TODO remove legacy export before release"
 }
 
-// New derives the decoys from the upstream spec. It fails when the spec has no
-// paths, the secret is empty, or the delays are inconsistent.
+// New derives the decoys from the upstream spec. Without a spec (nil or no
+// paths) it builds a default world: a generic fake API under /api/v2 plus the
+// usual files. It fails when the secret is empty or the delays are inconsistent.
 func New(o Options) (*Decoys, error) {
 	if len(o.Secret) == 0 {
 		return nil, errors.New("decoy: secret is required")
@@ -66,12 +68,16 @@ func New(o Options) (*Decoys, error) {
 	if o.MinDelay < 0 || o.MaxDelay < 0 || (o.MaxDelay > 0 && o.MaxDelay < o.MinDelay) {
 		return nil, errors.New("decoy: delays must satisfy 0 <= MinDelay <= MaxDelay")
 	}
-	s, err := parseSpec(o.Spec)
-	if err != nil {
-		return nil, err
+	s := parseSpec(o.Spec)
+	title := s.title
+	if title == "" {
+		title = o.Name
+	}
+	if title == "" {
+		title = "App"
 	}
 	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s}
-	d.world = newWorld(d.seed, s.title)
+	d.world = newWorld(d.seed, title)
 	d.gen = newGen(s, d.world, d.seed)
 	d.base = d.namespace()
 	if d.base == "" {

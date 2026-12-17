@@ -550,3 +550,65 @@ func TestLogTap(t *testing.T) {
 type blockingWriter struct{}
 
 func (blockingWriter) Write([]byte) (int, error) { select {} }
+
+// TestServerRenderedUpstream covers a site like ginandjuice.shop: no OpenAPI
+// document, no robots.txt, session cookies and real 404 pages that differ on
+// every request.
+func TestServerRenderedUpstream(t *testing.T) {
+	var n atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/":
+			w.Header().Add("Set-Cookie", "session=abc; Path=/; HttpOnly")
+			io.WriteString(w, `<html><head><title>Shop</title></head><body><a href="/products">Products</a></body></html>`)
+		case "/products":
+			io.WriteString(w, `<html><head></head><body>catalog</body></html>`)
+		case "/login":
+			b, _ := io.ReadAll(r.Body)
+			w.Header().Add("Set-Cookie", "session=def; Path=/")
+			w.Write(b)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, "<html><body>Not Found "+strconv.Itoa(int(n.Add(1)))+"</body></html>")
+		}
+	}))
+	t.Cleanup(up.Close)
+	u, _ := url.Parse(up.URL)
+	spec, err := LoadSpec(context.Background(), u, "")
+	if err != nil || len(spec["paths"].(map[string]any)) != 0 {
+		t.Fatalf("missing upstream spec: %v %v", spec, err)
+	}
+	if _, err := LoadSpec(context.Background(), u, "/no/such/spec.json"); err == nil {
+		t.Fatal("unreadable -spec must stay an error")
+	}
+	h := &harness{decoys: &fakeDecoys{}, sink: &syncBuffer{}}
+	h.log = NewLog(h.sink)
+	p, err := New(context.Background(), Config{Name: "protected", Upstream: u, Spec: spec, Decoys: h.decoys, Log: h.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = httptest.NewServer(p)
+	t.Cleanup(h.srv.Close)
+
+	if r := h.do(t, http.MethodGet, "/backup.zip", nil, nil); r.StatusCode != http.StatusTeapot {
+		t.Errorf("decoy behind a real 404: %d", r.StatusCode)
+	}
+	if r := h.do(t, http.MethodGet, "/products", nil, nil); r.StatusCode != http.StatusOK || !strings.Contains(r.body, "catalog") || !strings.Contains(r.body, `src="/lure.js"`) {
+		t.Errorf("linked page: %d %s", r.StatusCode, r.body)
+	}
+	if r := h.do(t, http.MethodGet, "/", nil, nil); r.Header.Get("Set-Cookie") != "session=abc; Path=/; HttpOnly" || !strings.Contains(r.body, `<a href="/backup.zip"`) {
+		t.Errorf("home: %v %s", r.Header, r.body)
+	}
+	if r := h.do(t, http.MethodPost, "/login", strings.NewReader("user=a&csrf=x"), nil); r.body != "user=a&csrf=x" || r.Header.Get("Set-Cookie") != "session=def; Path=/" {
+		t.Errorf("form post: %s %v", r.body, r.Header)
+	}
+	r := h.do(t, http.MethodGet, "/robots.txt", nil, nil)
+	if want := "User-agent: *\nDisallow: /backup.zip\nDisallow: /admin/\n"; r.StatusCode != http.StatusOK || r.body != want {
+		t.Errorf("synthesized robots.txt: %d %q", r.StatusCode, r.body)
+	}
+	last := h.records(t)
+	if rec := last[len(last)-1]; rec["class"] != "lure" || rec["kind"] != "robots" {
+		t.Errorf("robots log record: %v", rec)
+	}
+}

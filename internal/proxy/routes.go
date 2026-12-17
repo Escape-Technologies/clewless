@@ -19,8 +19,8 @@ import (
 // routes knows which request paths belong to the upstream application, so
 // that a decoy never shadows something real. A path is real when it matches
 // a path template of the OpenAPI spec, a page the upstream declares (home,
-// spec, sitemap entries, robots.txt Allow lines, client-side routes of the
-// SPA bundle), or, when a decoy claims it, when the upstream serves something
+// links on the home page, sitemap entries, robots.txt Allow lines,
+// client-side routes of the SPA bundle), or, when a decoy claims it, when the upstream serves something
 // there other than its catch-all fallback.
 type routes struct {
 	api   []template // OpenAPI path templates: always proxied untouched
@@ -29,6 +29,7 @@ type routes struct {
 	upstream *url.URL
 	client   *http.Client
 	fallback *fingerprint // what the upstream serves for a path it does not know
+	robots   bool         // the upstream serves its own robots.txt
 
 	mu     sync.Mutex
 	probed map[string]bool
@@ -135,7 +136,8 @@ func (rt *routes) isReal(ctx context.Context, path string) bool {
 }
 
 // probe asks the upstream what it serves at path. The catch-all fallback
-// (the SPA index on Example Shop) and plain "not found" answers mean nothing
+// (the SPA index on Example Shop, a 404 page elsewhere) and plain "not found"
+// answers mean nothing
 // real lives there; anything else, including redirects and auth errors, means
 // something does.
 func (rt *routes) probe(ctx context.Context, path string) (bool, error) {
@@ -168,11 +170,20 @@ func (rt *routes) discover(ctx context.Context) error {
 	}
 	add("/", "{")
 	add("/index.html", "{")
-	add(specPath, "{")
+	// The spec path is left to the probe: an upstream without a document may
+	// get a decoy one.
 
 	var index, robots, sitemap []byte
 	_, _ = rt.fetch(ctx, "/", &index)
+	// Pages the home page links to (server-rendered sites declare their
+	// routes this way).
+	for _, m := range hrefAttr.FindAllSubmatch(index, -1) {
+		if p, ok := rt.localPath(string(m[1])); ok {
+			add(p, "{")
+		}
+	}
 	if fp, err := rt.fetch(ctx, "/robots.txt", &robots); err == nil && fp.status == http.StatusOK {
+		rt.robots = true
 		for _, p := range robotsAllow(robots) {
 			add(p, "{")
 		}
@@ -205,6 +216,7 @@ func (rt *routes) discover(ctx context.Context) error {
 var (
 	sitemapLoc = regexp.MustCompile(`<loc>\s*([^<\s]+)\s*</loc>`)
 	scriptSrc  = regexp.MustCompile(`<script[^>]+src="([^"]+)"`)
+	hrefAttr   = regexp.MustCompile(`<a\s[^>]*href="([^"]+)"`)
 	// React Router route objects compile to path:"/x/:id" in minified bundles.
 	spaRoute = regexp.MustCompile(`path:"(/[^"*]*)"`)
 )

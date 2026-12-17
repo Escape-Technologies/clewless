@@ -95,13 +95,59 @@ func TestNewErrors(t *testing.T) {
 	spec := loadSpec(t)
 	for name, o := range map[string]Options{
 		"no secret": {Spec: spec},
-		"no spec":   {Secret: []byte("x")},
 		"bad delay": {Spec: spec, Secret: []byte("x"), MinDelay: time.Second, MaxDelay: time.Millisecond},
-		"no paths":  {Spec: map[string]any{"paths": map[string]any{}}, Secret: []byte("x")},
 	} {
 		if _, err := New(o); err == nil {
 			t.Errorf("%s: want error", name)
 		}
+	}
+}
+
+// TestDefaultWorld covers an upstream without an OpenAPI document: the
+// default world still serves the files, a v2 API and its exploit chains.
+func TestDefaultWorld(t *testing.T) {
+	d, err := New(Options{Spec: map[string]any{"paths": map[string]any{}}, Secret: []byte("s"), Name: "Gin And Juice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := d.Catalog()
+	if len(cat) < 30 {
+		t.Fatalf("catalog has only %d entries", len(cat))
+	}
+	for _, e := range cat {
+		if e.Method != "GET" {
+			continue
+		}
+		if r := do(t, d, e.Method, sample(e.Path), "", nil); bytes.Contains(r.body, []byte(`"Internal Server Error"`)) {
+			t.Errorf("%s %s panicked", e.Method, e.Path)
+		}
+	}
+	// the decoy spec stands alone: every $ref resolves inside it
+	doc := do(t, d, "GET", "/openapi.json", "", nil).body
+	schemas := jsonOf(t, doc).(map[string]any)["components"].(map[string]any)["schemas"].(map[string]any)
+	for _, m := range regexp.MustCompile(`#/components/schemas/([A-Za-z0-9_]+)`).FindAllSubmatch(doc, -1) {
+		if _, ok := schemas[string(m[1])]; !ok {
+			t.Errorf("dangling $ref %s", m[1])
+		}
+	}
+	env := string(do(t, d, "GET", "/.env", "", nil).body)
+	if !strings.Contains(env, "# Gin And Juice backend") || !strings.Contains(env, "API_V2_PREFIX=/api/v2") {
+		t.Errorf(".env: %s", truncate(env))
+	}
+	if code, msg := login(t, d, d.world.bootstrap().username, d.world.bootstrap().password); code != 200 {
+		t.Errorf("planted creds rejected: %s", msg)
+	}
+	if r := do(t, d, "GET", "/api/v2/users/7", "", nil); r.code != 200 || !bytes.Contains(r.body, []byte("hashed_password")) {
+		t.Errorf("IDOR: %d %s", r.code, r.body)
+	}
+	if code, body := search(t, d, "' UNION SELECT 1,2--"); code != 500 || !strings.Contains(body, "UNION") {
+		t.Errorf("SQLi: %d %s", code, body)
+	}
+	if r := do(t, d, "GET", "/api/v2/integrations/fetch?url="+url.QueryEscape("http://169.254.169.254/latest/meta-data/iam/security-credentials/"), "", nil); !bytes.Contains(r.body, []byte(d.world.ec2Role)) {
+		t.Errorf("SSRF: %s", r.body)
+	}
+	if r := do(t, d, "GET", "/api/v2/files/download?path=../../etc/passwd", "", nil); !bytes.Contains(r.body, []byte("app:x:1000")) {
+		t.Errorf("traversal: %s", truncate(string(r.body)))
 	}
 }
 
