@@ -236,7 +236,7 @@ func (d *Decoys) login(w http.ResponseWriter, r *http.Request, _ map[string]stri
 
 func (d *Decoys) impersonate(u *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
-		id, e, ok := parseID(u, p[u.param])
+		id, e, ok := d.gen.parseID(u, p[u.param])
 		if e != nil {
 			invalid(w, *e)
 			return

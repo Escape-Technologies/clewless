@@ -1,6 +1,7 @@
 package decoy
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -22,6 +23,7 @@ type world struct {
 	pyVer    string
 	internal string // internal DNS zone, e.g. "shop.internal"
 
+	dbVersion                                     string
 	dbName, dbUser, dbPassword, dbHost, dbReplica string
 	redisPassword                                 string
 	jwtSecret                                     string
@@ -54,7 +56,7 @@ type account struct {
 
 type person struct{ name, email string }
 
-func newWorld(s seeder, title string) *world {
+func newWorld(s seeder, title string, o Options) *world {
 	r := s.rng("world")
 	w := &world{title: title}
 	w.slug, w.noun = slugify(title)
@@ -63,10 +65,11 @@ func newWorld(s seeder, title string) *world {
 	// The anchor stands in for "now" so content never depends on the clock.
 	w.anchor = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC).Add(-time.Duration(r.IntN(30*24)) * time.Hour)
 	w.version = fmt.Sprintf("1.%d.%d", 4+r.IntN(6), r.IntN(12))
-	w.pyVer = "3.11.9"
+	w.pyVer = cmp.Or(o.PythonVersion, "3.11.9")
+	w.dbVersion = cmp.Or(o.DBVersion, "16.14")
 
 	w.dbName = w.slug
-	w.dbUser = w.slug + "_app"
+	w.dbUser = cmp.Or(o.DBUser, w.slug+"_app")
 	w.dbPassword = password(r)
 	w.dbHost = "db-primary." + w.internal
 	w.dbReplica = "db-replica." + w.internal
