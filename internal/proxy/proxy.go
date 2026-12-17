@@ -1,7 +1,8 @@
 // Package proxy is the clewless reverse proxy: it forwards real traffic to one
-// upstream application, lets a decoy implementation answer requests for paths
-// the upstream does not have, advertises those decoys in the upstream's own
-// documents, and logs every request as one JSON line.
+// upstream application, lets a decoy implementation (and optionally a separate
+// maze app) answer requests for paths the upstream does not have, advertises
+// those decoys in the upstream's own documents, and logs every request as one
+// JSON line.
 package proxy
 
 import (
@@ -49,6 +50,14 @@ type Config struct {
 	Spec     map[string]any // the upstream OpenAPI document; its paths are always proxied
 	Decoys   Decoys         // nil means a pure passthrough
 	Log      *Log
+
+	// Maze, when set, is a second upstream (a tarpit app) that answers every
+	// path under MazePrefix the real upstream does not declare (OpenAPI
+	// document, sitemap, page links), with the path unchanged. Pick a prefix
+	// the real app does not use: undeclared real files under it are shadowed.
+	// Its entrance is advertised with the other lures.
+	Maze       *url.URL
+	MazePrefix string
 }
 
 // Proxy is an http.Handler for one listener.
@@ -61,6 +70,10 @@ type Proxy struct {
 	robots   []byte // served at /robots.txt when the upstream has none
 	rp       *httputil.ReverseProxy
 	log      *Log
+
+	maze       *url.URL
+	mazePrefix string
+	mazeRP     *httputil.ReverseProxy
 }
 
 // New builds the proxy. With decoys enabled it first asks the upstream what
@@ -85,17 +98,28 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 		upstream: c.Upstream,
 		decoys:   c.Decoys,
 		log:      c.Log,
+		maze:     c.Maze,
 	}
 	p.routes = newRoutes(c.Spec, c.Upstream, &http.Client{
 		Transport:     tr,
 		Timeout:       15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	})
-	if c.Decoys != nil {
+	if c.Decoys != nil || c.Maze != nil {
 		if err := p.routes.discover(ctx); err != nil {
 			return nil, err
 		}
-		p.lures = renderLures(c.Decoys.Lures())
+		var l Lures
+		if c.Decoys != nil {
+			l = c.Decoys.Lures()
+		}
+		if c.Maze != nil {
+			p.mazePrefix = "/" + strings.Trim(c.MazePrefix, "/")
+			entrance := p.mazePrefix + "/credentials/"
+			l.RobotsDisallow = append(l.RobotsDisallow, entrance)
+			l.Links = append(l.Links, Link{Path: entrance, Hint: "TODO(ops): partner API keys, webhook secrets and SFTP logins moved to the vault"})
+		}
+		p.lures = renderLures(l)
 		if !p.routes.robots && len(p.lures.robots) > 0 {
 			p.robots = injectRobots([]byte("User-agent: *\n"), p.lures.robots)
 		}
@@ -112,6 +136,25 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
+	if c.Maze != nil {
+		p.mazeRP = &httputil.ReverseProxy{
+			Rewrite:       p.rewriteMaze,
+			Transport:     tr,
+			FlushInterval: -1, // the maze drips its pages on purpose
+			ModifyResponse: func(resp *http.Response) error {
+				if st, _ := resp.Request.Context().Value(stateKey{}).(*state); st != nil {
+					relocate(resp.Header, p.maze.Host, st.origin)
+				}
+				return nil
+			},
+			// Nothing is written: ServeHTTP sees mazeDown and asks the upstream.
+			ErrorHandler: func(_ http.ResponseWriter, r *http.Request, _ error) {
+				if st, _ := r.Context().Value(stateKey{}).(*state); st != nil && r.Context().Err() == nil {
+					st.mazeDown = true
+				}
+			},
+		}
+	}
 	return p, nil
 }
 
@@ -122,6 +165,7 @@ type state struct {
 	ifNoneMatch     string // conditionals held back by prepareDocument
 	ifModifiedSince string
 	lured           bool // lures were injected into the response
+	mazeDown        bool // the maze could not be reached
 }
 
 type stateKey struct{}
@@ -146,6 +190,27 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
 			rec.Write(p.robots)
+		}
+	// The maze is endless, so its paths are checked against what the
+	// upstream declares and never probed: one probe per page would turn a
+	// crawl of the maze into load on the real app.
+	case !api && p.inMaze(r.URL.Path) && !p.routes.isDeclared(r.URL.Path):
+		entry.Class, entry.Kind = "decoy", "maze"
+		entry.Body = peekBody(r)
+		entry.Auth = clip(r.Header.Get("Authorization"))
+		entry.Cookie = clip(r.Header.Get("Cookie"))
+		p.mazeRP.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
+		if st.mazeDown {
+			// The upstream answers as it would without clewless. The request
+			// body may be spent on the failed attempt, so none is sent.
+			entry.Class, entry.Kind, entry.Body, entry.Auth, entry.Cookie = "real", "", "", "", ""
+			fst := &state{origin: st.origin, document: true}
+			fb := r.WithContext(context.WithValue(r.Context(), stateKey{}, fst))
+			fb.Body, fb.ContentLength = http.NoBody, 0
+			p.rp.ServeHTTP(rec, fb)
+			if fst.lured {
+				entry.Class = "lure"
+			}
 		}
 	case !api && p.decoys != nil && p.decoys.Handles(r) && !p.routes.isReal(r.Context(), r.URL.Path):
 		entry.Class, entry.Kind = "decoy", p.decoys.Kind(r)
@@ -187,6 +252,23 @@ func (p *Proxy) rewriteRequest(pr *httputil.ProxyRequest) {
 	if st != nil && st.document && (pr.In.Method == http.MethodGet || pr.In.Method == http.MethodHead) {
 		prepareDocument(pr.In, pr.Out.Header, st)
 	}
+}
+
+// rewriteMaze sends the request to the maze as if the maze were the public
+// site: the public Host (its absolute links use it) and the client's IP as
+// the only X-Forwarded-For entry (it binds honeytokens and counts hits per
+// IP).
+func (p *Proxy) rewriteMaze(pr *httputil.ProxyRequest) {
+	pr.SetURL(p.maze)
+	origin, _ := url.Parse(publicOrigin(pr.In))
+	pr.Out.Host = origin.Host
+	pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
+	pr.Out.Header.Set("X-Forwarded-Host", origin.Host)
+	pr.Out.Header.Set("X-Forwarded-Proto", origin.Scheme)
+}
+
+func (p *Proxy) inMaze(path string) bool {
+	return p.maze != nil && (path == p.mazePrefix || strings.HasPrefix(path, p.mazePrefix+"/"))
 }
 
 func (p *Proxy) modifyResponse(resp *http.Response) error {

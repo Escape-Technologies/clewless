@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -610,5 +611,82 @@ func TestServerRenderedUpstream(t *testing.T) {
 	last := h.records(t)
 	if rec := last[len(last)-1]; rec["class"] != "lure" || rec["kind"] != "robots" {
 		t.Errorf("robots log record: %v", rec)
+	}
+}
+
+// newMazeHarness is newHarness with decoys and a maze app under /partners.
+func newMazeHarness(t *testing.T, maze string) *harness {
+	h := &harness{up: newDuckUpstream(t), decoys: &fakeDecoys{}, sink: &syncBuffer{}}
+	h.log = NewLog(h.sink)
+	m, _ := url.Parse(maze)
+	p, err := New(context.Background(), Config{Name: "protected", Upstream: h.up.url(), Spec: h.up.spec(t), Decoys: h.decoys, Log: h.log, Maze: m, MazePrefix: "/partners/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = httptest.NewServer(p)
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+func TestMaze(t *testing.T) {
+	var got *http.Request
+	var body string
+	maze := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Clone(context.Background())
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		if r.URL.Path == "/partners/login" {
+			w.Header().Set("Location", "http://"+mazeHost(r)+"/partners/dashboard")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		io.WriteString(w, `<a href="/partners/docs">maze</a>`)
+	}))
+	defer maze.Close()
+	h := newMazeHarness(t, maze.URL)
+	pub := h.srv.URL
+
+	r := h.do(t, http.MethodGet, "/partners/credentials/?page=2", nil, map[string]string{"CF-Connecting-IP": "203.0.113.9"})
+	if r.StatusCode != http.StatusOK || !strings.Contains(r.body, "maze") {
+		t.Fatalf("maze page: %d %q", r.StatusCode, r.body)
+	}
+	if got.URL.Path != "/partners/credentials/" || got.URL.RawQuery != "page=2" || got.Header.Get("X-Forwarded-For") != "203.0.113.9" || "http://"+got.Host != pub {
+		t.Fatalf("maze saw %s %s?%s XFF=%q", got.Host, got.URL.Path, got.URL.RawQuery, got.Header.Get("X-Forwarded-For"))
+	}
+	r = h.do(t, http.MethodPost, "/partners/login", strings.NewReader("email=a&password=b"), nil)
+	if body != "email=a&password=b" || r.Header.Get("Location") != pub+"/partners/dashboard" {
+		t.Fatalf("login: body %q, Location %q", body, r.Header.Get("Location"))
+	}
+
+	if r := h.do(t, http.MethodGet, "/robots.txt", nil, nil); !strings.Contains(r.body, "Disallow: /partners/credentials/") {
+		t.Fatalf("robots.txt lacks the maze entrance:\n%s", r.body)
+	}
+	if r := h.do(t, http.MethodGet, "/", nil, nil); !strings.Contains(r.body, "vault: /partners/credentials/") {
+		t.Fatalf("home page lacks the maze entrance:\n%s", r.body)
+	}
+	recs := h.records(t)
+	if recs[0]["class"] != "decoy" || recs[0]["kind"] != "maze" || recs[1]["body"] != "email=a&password=b" {
+		t.Fatalf("log: %v", recs[:2])
+	}
+}
+
+func mazeHost(r *http.Request) string {
+	return r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()
+}
+
+func TestMazeBaselineAndDown(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	for _, c := range []struct {
+		name string
+		h    *harness
+	}{{"baseline", newHarness(t, false)}, {"maze down", newMazeHarness(t, down.URL)}} {
+		r := c.h.do(t, http.MethodGet, "/partners/credentials/", nil, nil)
+		if r.StatusCode != http.StatusOK || !strings.Contains(r.body, `<div id="root">`) {
+			t.Fatalf("%s: want the upstream SPA, got %d %q", c.name, r.StatusCode, r.body)
+		}
+		if rec := c.h.records(t)[0]; rec["class"] == "decoy" {
+			t.Fatalf("%s: logged %v", c.name, rec)
+		}
 	}
 }

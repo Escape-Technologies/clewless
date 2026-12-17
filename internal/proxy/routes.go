@@ -111,10 +111,16 @@ func matchAny(ts []template, path string) bool {
 // ignored on both sides because frameworks redirect between the two forms.
 func (rt *routes) isAPI(path string) bool { return matchAny(rt.api, path) }
 
+// isDeclared reports whether the upstream itself lists path: in its OpenAPI
+// document or among its pages. It never contacts the upstream.
+func (rt *routes) isDeclared(path string) bool {
+	return rt.isAPI(path) || matchAny(rt.pages, path)
+}
+
 // isReal reports whether path belongs to the upstream. It may issue one
 // cached GET to the upstream, so call it only for paths a decoy claims.
 func (rt *routes) isReal(ctx context.Context, path string) bool {
-	if rt.isAPI(path) || matchAny(rt.pages, path) {
+	if rt.isDeclared(path) {
 		return true
 	}
 	rt.mu.Lock()

@@ -46,6 +46,8 @@ func run() error {
 		minDelay     = flag.Duration("decoy-min-delay", 2*time.Second, "minimum decoy response delay")
 		maxDelay     = flag.Duration("decoy-max-delay", 6*time.Second, "maximum decoy response delay")
 		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
+		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
+		mazePrefix   = flag.String("maze-prefix", "/partners", "path prefix the maze app serves (its MAZE_PREFIX)")
 	)
 	flag.Parse()
 
@@ -53,6 +55,15 @@ func run() error {
 	if *upstreamFlag == "" || err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
 		flag.Usage()
 		return errors.New("-upstream must be an absolute http(s) URL")
+	}
+	var maze *url.URL
+	if *mazeFlag != "" {
+		if maze, err = url.Parse(*mazeFlag); err != nil || maze.Host == "" || (maze.Scheme != "http" && maze.Scheme != "https") {
+			return errors.New("-maze must be an absolute http(s) URL")
+		}
+		if strings.Trim(*mazePrefix, "/") == "" {
+			return errors.New("-maze-prefix must not be empty")
+		}
 	}
 	if *secret == "" {
 		b := make([]byte, 16)
@@ -83,7 +94,12 @@ func run() error {
 	var dash *dashboard.Dashboard
 	var taps []func(proxy.Record)
 	if *uiListen != "" {
-		dash = dashboard.New(catalog(d))
+		entries := catalog(d)
+		if maze != nil {
+			entries = append(entries, dashboard.Entry{Method: "GET", Path: "/" + strings.Trim(*mazePrefix, "/") + "/{path}", Kind: "maze",
+				Summary: "endless fake partner portal served by the maze app, with per-client honeytoken credentials"})
+		}
+		dash = dashboard.New(entries)
 		if *logPath != "" {
 			if err := replay(dash, *logPath); err != nil {
 				return err
@@ -103,7 +119,7 @@ func run() error {
 	}
 	reqLog := proxy.NewLog(sink, taps...)
 	defer reqLog.Close()
-	protected, err := proxy.New(startCtx, proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Decoys: ds, Log: reqLog})
+	protected, err := proxy.New(startCtx, proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Decoys: ds, Log: reqLog, Maze: maze, MazePrefix: *mazePrefix})
 	if err != nil {
 		return err
 	}
@@ -131,6 +147,7 @@ func run() error {
 		"protected", *listen,
 		"baseline", *baseline,
 		"ui", *uiListen,
+		"maze", *mazeFlag,
 		"real_routes", len(paths),
 		"lures", len(l.Links)+len(l.RobotsDisallow)+len(l.OpenAPIPaths)+len(l.OpenAPISchemas)+btoi(l.Script != ""),
 		"lure_links", len(l.Links),
