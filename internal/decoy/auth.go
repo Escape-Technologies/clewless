@@ -38,12 +38,13 @@ func (d *Decoys) adminRoutes() []*route {
 			})))})},
 	}
 	if u := d.gen.users; u != nil {
+		v := d.view(u, d.base)
 		item := B + "/" + u.name + "/{" + u.param + "}"
 		rs = append(rs,
-			&route{kind: "admin-api", path: B + "/" + u.name, methods: getOnly, serve: d.list(u, true), summary: "Admin listing of " + u.name + " with password hashes",
-				doc: secured(&opDoc{name: "admin_list_" + u.name, summary: "Admin List " + titleWords(u.name), params: pageParams(), resp: ref(d.pageSchema(u))})},
-			&route{kind: "admin-api", path: item, methods: getOnly, serve: d.guard(d.detail(u)), summary: "Admin " + u.singular + " detail",
-				doc: secured(&opDoc{name: "admin_get_" + u.singular, summary: "Admin Get " + titleWords(u.singular), params: []paramDoc{d.idParam(u)}, resp: ref(d.itemSchema(u))})},
+			&route{kind: "admin-api", path: B + "/" + u.name, methods: getOnly, serve: d.list(v, true), summary: "Admin listing of " + u.name + " with password hashes",
+				doc: secured(&opDoc{name: "admin_list_" + u.name, summary: "Admin List " + titleWords(u.name), params: pageParams(), resp: ref(d.pageSchema(v.schema))})},
+			&route{kind: "admin-api", path: item, methods: getOnly, serve: d.guard(d.detail(v)), summary: "Admin " + u.singular + " detail",
+				doc: secured(&opDoc{name: "admin_get_" + u.singular, summary: "Admin Get " + titleWords(u.singular), params: []paramDoc{d.idParam(u)}, resp: ref(v.schema)})},
 			&route{kind: "admin-api", path: item + "/impersonate", methods: postOnly, serve: d.guard(d.impersonate(u)), summary: "Admin impersonation issuing a token for any " + u.singular,
 				doc: secured(&opDoc{name: "impersonate_" + u.singular, summary: "Impersonate " + titleWords(u.singular), desc: "Support tooling: issue a short-lived token for a customer account.", params: []paramDoc{d.idParam(u)}, resp: ref(d.named("Token"))})},
 		)
