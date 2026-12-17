@@ -32,6 +32,7 @@ class Config:
     MAZE_MAX_DELAYED_CONNECTIONS = int(os.getenv("MAZE_MAX_DELAYED_CONNECTIONS", "200"))
     MAZE_ZERO_DELAY = flag("MAZE_ZERO_DELAY", "true")
     MAZE_STATS_TOKEN = os.getenv("MAZE_STATS_TOKEN", "")
+    MAZE_CAPTCHA_ENABLED = flag("MAZE_CAPTCHA_ENABLED", "true")
 
 
 def stub(name: str, path: list[str]) -> types.ModuleType:
