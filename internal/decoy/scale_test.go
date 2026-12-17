@@ -137,3 +137,19 @@ func TestDiscovery(t *testing.T) {
 		t.Errorf("/backups/: status %d", rec.Code)
 	}
 }
+
+func TestStaticPrefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"/api/v1":                       "/api/v1",
+		"/api/v1/repos/{owner}/{repo}":  "/api/v1",
+		"/repos/{owner}/{repo}":         "/repos",
+		"/{tenant}/items":               "",
+		"/":                             "",
+		"":                              "",
+		"/api/v2/admin/{id}/v1/reports": "/api/v2",
+	} {
+		if got := staticPrefix(in); got != want {
+			t.Errorf("staticPrefix(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

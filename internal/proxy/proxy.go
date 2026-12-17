@@ -426,5 +426,6 @@ func readSpec(ctx context.Context, src string) (map[string]any, error) {
 	if _, ok := spec["paths"].(map[string]any); !ok {
 		return nil, fmt.Errorf("OpenAPI spec has no paths")
 	}
+	fromSwagger2(spec)
 	return spec, nil
 }
