@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -186,11 +187,6 @@ func (rt *routes) discover(ctx context.Context, s *Samples) error {
 	if s != nil {
 		s.Server = fb.server
 		s.PageHeaders = styleOf(fb.header)
-		if p := rt.apiProbePath(hex.EncodeToString(nonce)); p != "" {
-			if api, err := rt.fetch(ctx, p, nil); err == nil && api.status == http.StatusNotFound {
-				s.APIHeaders = styleOf(api.header)
-			}
-		}
 		if fb.status == http.StatusNotFound && len(fallback) <= 32768 {
 			s.NotFound = bytes.ReplaceAll(fallback, []byte(hex.EncodeToString(nonce)), []byte("missing"))
 			s.ContentType = fb.contentType
@@ -241,8 +237,46 @@ func (rt *routes) discover(ctx context.Context, s *Samples) error {
 		for _, r := range spaRoute.FindAllSubmatch(js, -1) {
 			add(string(r[1]), ":")
 		}
+		if s != nil && s.APIPrefix == "" && len(rt.api) == 0 {
+			if m := bundleAPIBase.FindSubmatch(js); m != nil {
+				s.APIPrefix = string(m[1])
+			}
+		}
+	}
+	if s != nil {
+		rt.learnAPI(ctx, s, hex.EncodeToString(nonce))
 	}
 	return nil
+}
+
+// learnAPI records the upstream's API headers and, without a spec, where its
+// API lives: the base URL the SPA bundle calls, or else the highest /api/vN/
+// that answers with something other than the catch-all or a 404. Only that
+// prefix is kept, never the routes under it.
+func (rt *routes) learnAPI(ctx context.Context, s *Samples, nonce string) {
+	if len(rt.api) == 0 && s.APIPrefix == "" {
+		for n := 1; n <= 4; n++ {
+			p := "/api/v" + strconv.Itoa(n)
+			fp, err := rt.fetch(ctx, p+"/", nil)
+			if err != nil || fp.same(rt.fallback) {
+				continue
+			}
+			switch fp.status {
+			case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone:
+			default:
+				s.APIPrefix = p
+			}
+		}
+	}
+	probe := rt.apiProbePath(nonce)
+	if probe == "" && s.APIPrefix != "" {
+		probe = s.APIPrefix + "/" + nonce
+	}
+	if probe != "" {
+		if api, err := rt.fetch(ctx, probe, nil); err == nil && api.status == http.StatusNotFound {
+			s.APIHeaders = styleOf(api.header)
+		}
+	}
 }
 
 var (
@@ -251,6 +285,8 @@ var (
 	hrefAttr   = regexp.MustCompile(`<a\s[^>]*href="([^"]+)"`)
 	// React Router route objects compile to path:"/x/:id" in minified bundles.
 	spaRoute = regexp.MustCompile(`path:"(/[^"*]*)"`)
+	// An API client's base URL, e.g. baseURL:"/api/v1" or fetch(`/api/v2/...`).
+	bundleAPIBase = regexp.MustCompile("[\"'`](/api/v[0-9]{1,2})[\"'`/]")
 )
 
 func robotsAllow(b []byte) []string {

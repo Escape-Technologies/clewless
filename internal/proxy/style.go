@@ -20,6 +20,10 @@ type Samples struct {
 	// (security headers, Via, Server) on a page and on a missing API route,
 	// limited to styleHeaders, so decoys answer with the same set.
 	PageHeaders, APIHeaders http.Header
+
+	// APIPrefix is where the upstream's API lives when it publishes no
+	// spec (e.g. /api/v1), learned from its SPA bundle or a probe.
+	APIPrefix string
 }
 
 // styleHeaders are the response headers a decoy copies from the upstream.

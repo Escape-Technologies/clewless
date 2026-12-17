@@ -34,6 +34,9 @@ type Options struct {
 	// Ratio times the upstream's real operations (within [150, 5000]), with
 	// sub-resources and extra namespaces. Zero keeps the base decoy set.
 	Ratio float64
+	// APIPrefix is where the upstream's API lives when it publishes no spec
+	// (e.g. "/api/v1", learned by the proxy); the decoy API sits next to it.
+	APIPrefix string
 	// Enable names the opt-in features to build, or "all". See features.go.
 	Enable        []string
 	DBVersion     string // PostgreSQL release, defaults to 16.14
@@ -85,6 +88,9 @@ func New(o Options) (*Decoys, error) {
 		return nil, errors.New("decoy: delays must satisfy 0 <= MinDelay <= MaxDelay")
 	}
 	s := parseSpec(o.Spec)
+	if len(s.paths) == 0 && o.APIPrefix != "" {
+		s.prefix = o.APIPrefix
+	}
 	title := s.title
 	if title == "" {
 		title = o.Name

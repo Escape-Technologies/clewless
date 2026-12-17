@@ -97,10 +97,11 @@ func TestScale(t *testing.T) {
 
 	// The fixed set: 47 routes for Example Shop and 45 for the default world before
 	// scaling existed, plus the namespace discovery routes, the backup index
-	// and the GET fall-through on the two batch job submission paths.
+	// and the GET fall-through on the two batch job submission paths; the
+	// default world also serves /docs and /redoc next to its own document.
 	for _, ratio := range []float64{0, -1} {
-		if a, b := len(newScaled(t, spec, "test-secret", ratio).Catalog()), len(newScaled(t, nil, "s", ratio).Catalog()); a != 89 || b != 87 {
-			t.Errorf("ratio %v: catalogues %d and %d, want 89 and 87", ratio, a, b)
+		if a, b := len(newScaled(t, spec, "test-secret", ratio).Catalog()), len(newScaled(t, nil, "s", ratio).Catalog()); a != 89 || b != 89 {
+			t.Errorf("ratio %v: catalogues %d and %d, want 89 and 89", ratio, a, b)
 		}
 	}
 }

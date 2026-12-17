@@ -17,6 +17,8 @@ import (
 const (
 	minFake = 150  // documented decoy operations, whatever the upstream's size
 	maxFake = 5000 // keeps the merged OpenAPI document and route matching reasonable
+
+	noSpecOperations = 40 // assumed real operations when the upstream publishes no spec
 )
 
 // subVocab is the sub-resource vocabulary: whether it fits user-like parents,
@@ -74,7 +76,12 @@ func (d *Decoys) scale(base []*route) []*route {
 		return nil
 	}
 	paths, _ := d.opt.Spec["paths"].(map[string]any)
-	target := min(max(int(d.opt.Ratio*float64(Operations(paths))), minFake), maxFake)
+	ops := Operations(paths)
+	if ops == 0 {
+		// No spec: scale from a typical small API so the ratio still matters.
+		ops = noSpecOperations
+	}
+	target := min(max(int(d.opt.Ratio*float64(ops)), minFake), maxFake)
 	n := 0
 	for _, rt := range base {
 		if rt.doc != nil {

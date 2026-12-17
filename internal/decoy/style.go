@@ -133,6 +133,9 @@ func (w *styleWriter) WriteHeader(code int) {
 	if w.style.server != "" && (!json || len(w.style.api) == 0) {
 		h.Set("Server", w.style.server)
 	}
+	if len(set) > 0 && set.Get("Server") == "" {
+		h.Del("Server") // the upstream sends none: neither does its decoy
+	}
 	for k, v := range set {
 		h[k] = append([]string(nil), v...)
 	}
