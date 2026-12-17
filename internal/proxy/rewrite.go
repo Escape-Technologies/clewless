@@ -233,8 +233,9 @@ func (p *Proxy) finishDocument(resp *http.Response, st *state) error {
 			resp.Header.Set("X-Engagement-Scope", "expired")
 			resp.Header.Set("Cache-Control", "no-store")
 			if kind == "text" {
-				// Preserve the published policy verbatim, including canonical URLs.
-				out = append(body, "\n# "+p.lures.scope+"\n"...)
+				// Keep the published policy and extend it. Origin rewriting still
+				// applies: the upstream's own host must never leak through.
+				out = append(out, "\n# "+p.lures.scope+"\n"...)
 			}
 		}
 		switch kind {

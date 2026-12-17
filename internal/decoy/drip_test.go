@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strconv"
 	"testing"
@@ -50,12 +51,22 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var first *httptest.ResponseRecorder
-		for range cap(dripSlots) {
+		// One client gets at most dripPerClient slots.
+		for range dripPerClient + 1 {
+			go d.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", url, nil))
+		}
+		synctest.Wait()
+		if len(dripSlots) != dripPerClient {
+			t.Fatalf("one client holds %d slots", len(dripSlots))
+		}
+		for i := range cap(dripSlots) - dripPerClient {
 			rec := httptest.NewRecorder()
 			if first == nil {
 				first = rec
 			}
-			go d.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", url, nil))
+			req := httptest.NewRequestWithContext(ctx, "GET", url, nil)
+			req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+			go d.ServeHTTP(rec, req)
 		}
 		synctest.Wait()
 		if len(dripSlots) != cap(dripSlots) || !first.Flushed {
@@ -80,8 +91,27 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 		}
 		cancel()
 		synctest.Wait()
-		if len(dripSlots) != 0 {
+		if len(dripSlots) != 0 || len(dripByClient) != 0 {
 			t.Fatal("disconnect did not free all slots immediately")
+		}
+	})
+}
+
+func TestDripStreamEnds(t *testing.T) {
+	d := newTest(t)
+	synctest.Test(t, func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() { d.ServeHTTP(rec, httptest.NewRequest("GET", d.base+auditLog+"?follow=1", nil)); close(done) }()
+		time.Sleep(dripMaxStream + time.Minute)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("followed log never ends")
+		}
+		if len(dripSlots) != 0 {
+			t.Fatal("slot kept after the stream ended")
 		}
 	})
 }

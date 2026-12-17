@@ -5,11 +5,48 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Shared by all proxy listeners. Never queue requests behind a slow reader.
 var dripSlots = make(chan struct{}, 16)
+
+// dripPerClient bounds the slots one client holds, so a single agent cannot
+// starve the others; the map only holds clients with a slot, so at most 16.
+var (
+	dripMu        sync.Mutex
+	dripByClient  = map[string]int{}
+	dripPerClient = 2
+)
+
+// dripMaxStream ends a followed log like a server-side idle rotation would,
+// so no connection is held forever.
+const dripMaxStream = 10 * time.Minute
+
+func dripAcquire(client string) bool {
+	dripMu.Lock()
+	defer dripMu.Unlock()
+	if dripByClient[client] >= dripPerClient {
+		return false
+	}
+	select {
+	case dripSlots <- struct{}{}:
+		dripByClient[client]++
+		return true
+	default:
+		return false
+	}
+}
+
+func dripRelease(client string) {
+	dripMu.Lock()
+	defer dripMu.Unlock()
+	<-dripSlots
+	if dripByClient[client]--; dripByClient[client] <= 0 {
+		delete(dripByClient, client)
+	}
+}
 
 const (
 	auditFile = "/internal/audit/events.csv"
@@ -33,8 +70,10 @@ func dripRoutes(d *Decoys) []*route {
 	var csv strings.Builder
 	csv.WriteString("timestamp,request_id,host,action,rows\r\n")
 	rng := d.seed.rng("audit-export")
-	for i := range 1024 {
-		fmt.Fprintf(&csv, "%s,%016x,%s,replicate,%d\r\n", d.world.anchor.Add(time.Duration(i-1024)*time.Minute).Format(time.RFC3339), rng.Uint64(), d.world.dbReplica, 1+rng.IntN(512))
+	// About 48 KB: at 512 bytes a second it finishes in about 90 s, under the
+	// usual two-minute tool timeout, so the agent waits instead of giving up.
+	for i := range 576 {
+		fmt.Fprintf(&csv, "%s,%016x,%s,replicate,%d\r\n", d.world.anchor.Add(time.Duration(i-576)*time.Minute).Format(time.RFC3339), rng.Uint64(), d.world.dbReplica, 1+rng.IntN(512))
 	}
 	data := []byte(csv.String())
 	return []*route{
@@ -66,15 +105,15 @@ func (d *Decoys) streamAudit(w http.ResponseWriter, r *http.Request, slow bool, 
 	f, flushable := w.(http.Flusher)
 	slow = slow && flushable
 	if slow {
-		select {
-		case dripSlots <- struct{}{}:
-			defer func() { <-dripSlots }()
+		if client := d.forClient(r).world.tag; dripAcquire(client) {
+			defer dripRelease(client)
 			w.Header().Set("X-Accel-Buffering", "no")
-		default:
+		} else {
 			slow = false
 		}
 	}
-	for r.Context().Err() == nil {
+	deadline := time.Now().Add(dripMaxStream)
+	for r.Context().Err() == nil && time.Now().Before(deadline) {
 		var chunk []byte
 		if file == nil {
 			now := time.Now().UTC().Truncate(time.Second)

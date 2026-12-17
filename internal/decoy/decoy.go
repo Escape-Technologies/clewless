@@ -172,7 +172,8 @@ func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case m.group == nil:
 		detail(w, http.StatusNotFound, "Not Found")
 	case m.redirect != "":
-		target := m.redirect
+		// Starlette redirects to an absolute URL on the host the client used.
+		target := origin(r) + m.redirect
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
@@ -417,4 +418,22 @@ func invalid(w http.ResponseWriter, errs ...verr) {
 
 func missing(loc ...any) verr {
 	return verr{Type: "missing", Loc: loc, Msg: "Field required", Input: nil}
+}
+
+// origin is the scheme and host the client used, as an edge proxy reports
+// them, for absolute redirects like the upstream's.
+func origin(r *http.Request) string {
+	firstOf := func(v string) string { s, _, _ := strings.Cut(v, ","); return strings.TrimSpace(s) }
+	proto := firstOf(r.Header.Get("X-Forwarded-Proto"))
+	if proto == "" {
+		proto = "http"
+		if r.TLS != nil {
+			proto = "https"
+		}
+	}
+	host := firstOf(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = r.Host
+	}
+	return proto + "://" + host
 }

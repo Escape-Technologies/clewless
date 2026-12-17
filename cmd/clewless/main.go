@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -102,8 +103,14 @@ func run() error {
 	if samples.Title == "" {
 		samples.Title = appName(upstream.Hostname())
 	}
+	enabled := strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' })
+	for _, name := range enabled {
+		if name != "all" && !slices.Contains(decoy.OptIn(), name) {
+			return fmt.Errorf("-enable: unknown feature %q (known: all, %s)", name, strings.Join(decoy.OptIn(), ", "))
+		}
+	}
 	style := decoy.LearnStyle(samples.Server, samples.AssetDir, samples.ContentType, samples.NotFound).WithHeaders(samples.PageHeaders, samples.APIHeaders)
-	d, err := decoy.New(decoy.Options{Style: style, Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' }), Name: samples.Title})
+	d, err := decoy.New(decoy.Options{Style: style, Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: enabled, Name: samples.Title})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}

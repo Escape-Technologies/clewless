@@ -284,7 +284,7 @@ func TestPaginationAndIDs(t *testing.T) {
 	if r := do(t, d, "GET", "/api/v2/nope", "", nil); r.code != 404 || string(r.body) != `{"detail":"Not Found"}` || r.hdr.Get("Server") != "uvicorn" {
 		t.Errorf("404: %d %s %v", r.code, r.body, r.hdr)
 	}
-	if r := do(t, d, "GET", "/api/v2/users", "", nil); r.code != 307 || r.hdr.Get("Location") != "/api/v2/users/" {
+	if r := do(t, d, "GET", "/api/v2/users", "", nil); r.code != 307 || r.hdr.Get("Location") != "http://example.com/api/v2/users/" {
 		t.Errorf("slash redirect: %d %v", r.code, r.hdr)
 	}
 }

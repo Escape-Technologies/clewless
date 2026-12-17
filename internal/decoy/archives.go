@@ -19,7 +19,7 @@ func init() {
 
 func (d *Decoys) listArchive(b *strings.Builder) {
 	if !d.spec.collides("/backups/" + archiveName) {
-		fmt.Fprintf(b, "<a href=\"%s\">%s</a>%s%s        2K\r\n", archiveName, archiveName, strings.Repeat(" ", 51-len(archiveName)), d.world.anchor.Format("02-Jan-2006 03:04"))
+		fmt.Fprintf(b, "<a href=\"%s\">%s</a>%s%s        2K\r\n", archiveName, archiveName, strings.Repeat(" ", 51-len(archiveName)), d.world.anchor.Format("02-Jan-2006 15:04"))
 	}
 }
 
