@@ -304,6 +304,9 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 		_, l := c.person()
 		return l
 	case n == "product_name" || ((n == "name" || n == "title") && c.res != nil && c.res == g.search):
+		if !strings.Contains(g.w.slug, "duck") {
+			return pick(r, []string{"Classic", "Standard", "Premium", "Essential", "Signature", "Original"}) + " " + g.w.noun + " " + strings.ToUpper(randStr(r, 4, lowerAlnum))
+		}
 		return pick(r, adjectives) + " " + pick(r, themes) + " " + g.w.noun
 	case strings.Contains(n, "guest_name") || n == "full_name" || n == "author" || n == "customer_name" || n == "name":
 		f, l := c.person()
@@ -511,7 +514,7 @@ func sentence(r *rand.Rand, n int) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-var words = []string{"quality", "great", "gift", "fast", "shipping", "love", "perfect", "bath", "collection", "classic", "favorite", "really", "cute", "price", "order", "arrived", "soft", "bright", "kids", "desk", "office", "happy", "recommend", "friend", "birthday", "squeaky", "floats", "durable", "packaging", "color", "size", "small", "large", "little", "detail", "paint", "smile", "fun", "nice", "every", "day", "again", "second", "store", "service", "support", "box", "limited", "edition", "rare"}
+var words = []string{"quality", "great", "gift", "fast", "shipping", "love", "perfect", "value", "collection", "classic", "favorite", "really", "cute", "price", "order", "arrived", "soft", "bright", "kids", "desk", "office", "happy", "recommend", "friend", "birthday", "useful", "works", "durable", "packaging", "color", "size", "small", "large", "little", "detail", "paint", "smile", "fun", "nice", "every", "day", "again", "second", "store", "service", "support", "box", "limited", "edition", "rare"}
 
 var adjectives = []string{"Classic", "Deluxe", "Vintage", "Premium", "Limited Edition", "Glow-in-the-Dark", "Squeaky", "Floating", "Collector's", "Mini", "Jumbo", "Handmade", "Retro", "Golden"}
 

@@ -20,6 +20,7 @@ import (
 
 // Options configures the decoys.
 type Options struct {
+	Style    Style
 	Spec     map[string]any // the upstream OpenAPI document, decoded JSON
 	Secret   []byte         // seed; all generated content must be a deterministic function of (Secret, request)
 	MinDelay time.Duration  // tarpit: each decoy response is delayed by a deterministic-per-request duration in [MinDelay, MaxDelay]
@@ -97,7 +98,7 @@ func New(o Options) (*Decoys, error) {
 	}
 	d.db = newDatabase(d)
 	d.repo = newRepo(d)
-	d.script = "/assets/admin-tools-" + d.seed.hex(8, "chunk") + ".js"
+	d.script = o.Style.assets() + "admin-tools-" + d.seed.hex(8, "chunk") + ".js"
 	d.routes = d.buildRoutes()
 	d.lures = d.buildLures()
 	if o.Bomb > 0 {
@@ -147,6 +148,9 @@ func (d *Decoys) Kind(r *http.Request) string {
 
 // ServeHTTP answers a decoy request (only called when Handles is true). It applies the tarpit delay itself.
 func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if d.opt.Style.server != "" || d.opt.Style.body != "" {
+		w = &styleWriter{ResponseWriter: w, style: d.opt.Style}
+	}
 	defer func() {
 		if v := recover(); v != nil {
 			if v == http.ErrAbortHandler {

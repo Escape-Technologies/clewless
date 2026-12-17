@@ -45,6 +45,8 @@ type Link struct{ Path, Hint string }
 
 // Config describes one listener's proxy.
 type Config struct {
+	discovered *routes
+
 	Name     string         // listener name in the request log
 	Upstream *url.URL       // scheme and host of the protected application
 	Spec     map[string]any // the upstream OpenAPI document; its paths are always proxied
@@ -106,7 +108,11 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	})
 	if c.Decoys != nil || c.Maze != nil {
-		if err := p.routes.discover(ctx); err != nil {
+		if c.discovered != nil {
+			p.routes.pages = c.discovered.pages
+			p.routes.fallback = c.discovered.fallback
+			p.routes.robots = c.discovered.robots
+		} else if err := p.routes.discover(ctx, nil); err != nil {
 			return nil, err
 		}
 		var l Lures

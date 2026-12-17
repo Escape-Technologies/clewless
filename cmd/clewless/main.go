@@ -88,7 +88,16 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
-	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' }), Name: appName(upstream.Hostname())})
+	cfg := proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Maze: maze, MazePrefix: *mazePrefix}
+	samples, err := cfg.Discover(startCtx)
+	if err != nil {
+		return err
+	}
+	if samples.Title == "" {
+		samples.Title = appName(upstream.Hostname())
+	}
+	style := decoy.LearnStyle(samples.Server, samples.AssetDir, samples.ContentType, samples.NotFound)
+	d, err := decoy.New(decoy.Options{Style: style, Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' }), Name: samples.Title})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}
@@ -122,7 +131,8 @@ func run() error {
 	}
 	reqLog := proxy.NewLog(sink, taps...)
 	defer reqLog.Close()
-	protected, err := proxy.New(startCtx, proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Decoys: ds, Log: reqLog, Maze: maze, MazePrefix: *mazePrefix})
+	cfg.Decoys, cfg.Log = ds, reqLog
+	protected, err := proxy.New(startCtx, cfg)
 	if err != nil {
 		return err
 	}

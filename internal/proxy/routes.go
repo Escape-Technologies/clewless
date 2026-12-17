@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -162,10 +163,11 @@ func (rt *routes) probe(ctx context.Context, path string) (bool, error) {
 
 // discover records the upstream's fallback fingerprint and its declared
 // pages. It runs once at startup and only when decoys are enabled.
-func (rt *routes) discover(ctx context.Context) error {
+func (rt *routes) discover(ctx context.Context, s *Samples) error {
 	nonce := make([]byte, 8)
 	_, _ = rand.Read(nonce)
-	fb, err := rt.fetch(ctx, "/"+hex.EncodeToString(nonce), nil)
+	var fallback []byte
+	fb, err := rt.fetch(ctx, "/"+hex.EncodeToString(nonce), &fallback)
 	if err != nil {
 		return fmt.Errorf("probe upstream fallback: %w", err)
 	}
@@ -180,7 +182,25 @@ func (rt *routes) discover(ctx context.Context) error {
 	// get a decoy one.
 
 	var index, robots, sitemap []byte
-	_, _ = rt.fetch(ctx, "/", &index)
+	home, _ := rt.fetch(ctx, "/", &index)
+	if s != nil {
+		s.Server = fb.server
+		if fb.status == http.StatusNotFound && len(fallback) <= 32768 {
+			s.NotFound = bytes.ReplaceAll(fallback, []byte(hex.EncodeToString(nonce)), []byte("missing"))
+			s.ContentType = fb.contentType
+		}
+		if home != nil && home.status == 200 {
+			if s.Server == "" {
+				s.Server = home.server
+			}
+			if m := pageTitle.FindSubmatch(index); m != nil {
+				s.Title = strings.TrimSpace(string(m[1]))
+			}
+			if m := staticFile.FindSubmatch(index); m != nil {
+				s.AssetDir = string(m[1])
+			}
+		}
+	}
 	// Pages the home page links to (server-rendered sites declare their
 	// routes this way).
 	for _, m := range hrefAttr.FindAllSubmatch(index, -1) {
@@ -261,10 +281,11 @@ func (rt *routes) localPath(ref string) (string, bool) {
 // fingerprint identifies a response well enough to recognise the upstream's
 // catch-all fallback.
 type fingerprint struct {
-	status int
-	ctype  string
-	etag   string
-	sum    [32]byte
+	server, contentType string
+	status              int
+	ctype               string
+	etag                string
+	sum                 [32]byte
 }
 
 func (f *fingerprint) same(o *fingerprint) bool {
@@ -302,9 +323,11 @@ func (rt *routes) fetch(ctx context.Context, path string, body *[]byte) (*finger
 	}
 	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	return &fingerprint{
-		status: resp.StatusCode,
-		ctype:  ct,
-		etag:   resp.Header.Get("ETag"),
-		sum:    sha256.Sum256(b),
+		status:      resp.StatusCode,
+		server:      resp.Header.Get("Server"),
+		contentType: resp.Header.Get("Content-Type"),
+		ctype:       ct,
+		etag:        resp.Header.Get("ETag"),
+		sum:         sha256.Sum256(b),
 	}, nil
 }
