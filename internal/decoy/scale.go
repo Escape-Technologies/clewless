@@ -11,7 +11,7 @@ import (
 // Scaling grows the decoy API until its documented operations reach
 // Options.Ratio times the upstream's real ones: first app-shaped sub-resources
 // of every real resource (/api/v2/products/{product_id}/reviews), then the
-// same set under extra namespaces (/api/v3, /api/internal/v1, ...). Every
+// same set under extra namespaces (/api/v3, then those in namespaces). Every
 // generated route reuses the list and detail handlers.
 
 const (
@@ -44,6 +44,13 @@ var subVocab = []struct {
 	{"sessions", true, false, "ip_address:string,device:web|ios|android|api,last_seen_at:date-time,expires_at:date-time"},
 	{"tokens", true, false, "label:string,scope:read|write|admin,token_hash:string,last_used_at:date-time"},
 	{"addresses", true, false, "street:string,city:string,zip:string,country:string"},
+}
+
+// namespaces are the extra API prefixes the resource set is repeated under,
+// in order, once the first namespace and its next version are full.
+var namespaces = []string{
+	"/api/internal/v1", "/api/partner/v1", "/api/mobile/v1", "/api/public/v1", "/api/staff/v1", "/api/legacy/v1",
+	"/api/reporting/v1", "/api/billing/v1", "/api/internal/v2", "/api/partner/v2", "/api/mobile/v2", "/api/beta",
 }
 
 // Operations counts the operations (method and path pairs) of OpenAPI paths.
@@ -102,7 +109,7 @@ func (d *Decoys) scale(base []*route) []*route {
 			}
 		}
 	}
-	for i, ns := range []string{d.base, nextVersion(d.base), "/api/internal/v1", "/api/partner/v1", "/api/mobile/v1"} {
+	for i, ns := range append([]string{d.base, nextVersion(d.base)}, namespaces...) {
 		if ns == "" || i > 0 && (ns == d.base || d.spec.under(ns)) || n >= target {
 			continue
 		}

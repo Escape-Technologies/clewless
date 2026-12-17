@@ -60,6 +60,9 @@ func TestScale(t *testing.T) {
 	spec := loadSpec(t)
 	real := Operations(spec["paths"].(map[string]any))
 	d := newScaled(t, spec, "test-secret", 5)
+	if fake := Operations(newScaled(t, spec, "test-secret", 20).Lures().OpenAPIPaths); fake < 20*real {
+		t.Errorf("ratio 20: %d fake operations for %d real ones", fake, real)
+	}
 	if fake := Operations(d.Lures().OpenAPIPaths); real != 57 || fake < 5*real {
 		t.Fatalf("real %d, fake %d: want fake >= 5 x real", real, fake)
 	}
