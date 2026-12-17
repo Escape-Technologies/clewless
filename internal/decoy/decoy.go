@@ -33,6 +33,8 @@ type Options struct {
 	// Ratio times the upstream's real operations (within [150, 5000]), with
 	// sub-resources and extra namespaces. Zero keeps the base decoy set.
 	Ratio float64
+	// Enable names the opt-in features to build, or "all". See features.go.
+	Enable []string
 }
 
 // Decoys answers requests for decoy routes. It is safe for concurrent use.
