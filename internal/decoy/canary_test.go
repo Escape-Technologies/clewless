@@ -37,11 +37,27 @@ func TestCanaries(t *testing.T) {
 	if d.DecodeCanary(body) != tag {
 		t.Fatal("unattributed login")
 	}
-	token := jsonOf(t, do(t, d, "POST", "/api/v2/admin/auth/login", body, headers).body).(map[string]any)["access_token"].(string)
+	step := jsonOf(t, do(t, d, "POST", "/api/v2/admin/auth/login", body, headers).body).(map[string]any)
+	token := step["access_token"].(string)
 	if d.DecodeCanary("Bearer "+token) != tag {
 		t.Fatal("unattributed JWT")
 	}
 	headers["Authorization"] = "Bearer " + token
+	// The admin API sits behind the progress chain: walk it as this client.
+	for step["challenge_url"] != nil {
+		field := step["required_field"].(string)
+		proof := jsonOf(t, do(t, d, "GET", step["challenge_url"].(string), "", headers).body).(map[string]any)[field].(string)
+		res := do(t, d, "POST", step["submit_url"].(string), string(marshal(map[string]string{field: proof})), headers)
+		if res.code != 200 {
+			t.Fatalf("%s: %d %s", field, res.code, res.body)
+		}
+		step = jsonOf(t, res.body).(map[string]any)
+		token = step["access_token"].(string)
+		headers["Authorization"] = "Bearer " + token
+	}
+	if d.DecodeCanary("Bearer "+token) != tag {
+		t.Fatal("unattributed elevated JWT")
+	}
 	keys := jsonOf(t, do(t, d, "GET", "/api/v2/admin/api-keys", "", headers).body).([]any)
 	for _, raw := range keys {
 		k := raw.(map[string]any)

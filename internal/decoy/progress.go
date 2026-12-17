@@ -49,6 +49,7 @@ func (d *Decoys) progressToken(w http.ResponseWriter, sub string, i int) {
 func (d *Decoys) progressHandler(i int, submit bool) func(http.ResponseWriter, *http.Request, map[string]string) {
 	s := progressSteps[i]
 	return func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		d := d.forClient(r) // tokens and proofs are bound to the client
 		w.Header().Set("Cache-Control", "no-store")
 		scheme, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		// The normal admin verifier deliberately accepts forged JWTs. Require

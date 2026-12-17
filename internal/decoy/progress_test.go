@@ -13,7 +13,8 @@ func progressHeader(tok string) map[string]string {
 // to prove that a failed attempt doesn't strand the session.
 func finishProgress(t *testing.T, d *Decoys, tok string) string {
 	t.Helper()
-	a := d.world.bootstrap()
+	// Planted credentials are bound to the client, so read this client's.
+	a := defaultClient(d).world.bootstrap()
 	loginResp := do(t, d, "POST", d.base+"/admin/auth/login", string(marshal(map[string]string{"username": a.username, "password": a.password})), nil)
 	body := jsonOf(t, loginResp.body).(map[string]any)
 	if body["access_token"] != tok {
