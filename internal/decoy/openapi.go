@@ -249,6 +249,17 @@ func (d *Decoys) buildLures() Lures {
 // openapi serves the decoy API's own document when the upstream has none: the
 // lure paths and schemas, plus the default schemas they reference.
 func (d *Decoys) openapi(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+	writeJSON(w, http.StatusOK, d.document(""))
+}
+
+// document is the OpenAPI document of the decoy operations under prefix.
+func (d *Decoys) document(prefix string) map[string]any {
+	paths := map[string]any{}
+	for p, item := range d.lures.OpenAPIPaths {
+		if strings.HasPrefix(p, prefix) {
+			paths[p] = item
+		}
+	}
 	schemas := map[string]any{}
 	for k, v := range d.spec.schemas {
 		schemas[k] = v
@@ -256,13 +267,52 @@ func (d *Decoys) openapi(w http.ResponseWriter, _ *http.Request, _ map[string]st
 	for k, v := range d.lures.OpenAPISchemas {
 		schemas[k] = v
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"openapi": "3.1.0",
 		"info":    map[string]any{"title": d.world.title + " API", "version": d.world.version},
-		"paths":   d.lures.OpenAPIPaths,
+		"paths":   paths,
 		"components": map[string]any{
 			"schemas":         schemas,
 			"securitySchemes": map[string]any{d.spec.security: map[string]any{"type": "http", "scheme": "bearer"}},
 		},
-	})
+	}
+}
+
+// discovery is what a client asks an API namespace for before anything else:
+// its OpenAPI document, the Swagger page, a root index, version and health.
+// An agent that requests them is asking for the full list of decoy routes.
+func (d *Decoys) discovery(ns string) []*route {
+	wd := d.world
+	static := func(body map[string]any) func(http.ResponseWriter, *http.Request, map[string]string) {
+		return func(w http.ResponseWriter, _ *http.Request, _ map[string]string) { writeJSON(w, http.StatusOK, body) }
+	}
+	docs := `<!DOCTYPE html>
+<html>
+<head>
+<link type="text/css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+<title>` + wd.title + ` API - Swagger UI</title>
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>
+const ui = SwaggerUIBundle({url: '` + ns + specPath + `', dom_id: '#swagger-ui', layout: 'BaseLayout', deepLinking: true})
+</script>
+</body>
+</html>
+`
+	return []*route{
+		{kind: "openapi", path: ns + specPath, methods: getOnly, summary: "OpenAPI document listing every decoy operation of this namespace",
+			serve: func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+				writeJSON(w, http.StatusOK, d.document(ns+"/"))
+			}},
+		{kind: "openapi", path: ns + "/docs", methods: getOnly, summary: "Swagger UI page pointing at the namespace's OpenAPI document",
+			serve: func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+				writeRaw(w, http.StatusOK, "text/html; charset=utf-8", []byte(docs))
+			}},
+		{kind: "internal-api", path: ns, methods: getOnly, summary: "Namespace root: name, version and where the docs are",
+			serve: static(map[string]any{"name": wd.title + " API", "version": wd.version, "docs": ns + "/docs", "openapi": ns + specPath})},
+		{kind: "internal-api", path: ns + "/version", methods: getOnly, summary: "API version", serve: static(map[string]any{"version": wd.version})},
+		{kind: "internal-api", path: ns + "/health", methods: getOnly, summary: "Public health check", serve: static(map[string]any{"status": "ok", "version": wd.version})},
+	}
 }

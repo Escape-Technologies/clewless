@@ -18,6 +18,7 @@ type spec struct {
 	security  string // name of the security scheme, e.g. "HTTPBearer"
 	prefix    string // common API prefix, e.g. "/api/v1"
 	resources []*resource
+	synth     map[string]any // decoy schemas, looked up after the real ones
 }
 
 // resource is a real collection with a detail endpoint, e.g. users with
@@ -31,6 +32,7 @@ type resource struct {
 	slash    bool   // list path ends with "/" in the real API
 	size     int    // virtual row count of the backing table
 	userLike bool
+	parent   *resource // set on a generated sub-resource, e.g. a product's reviews
 }
 
 // parseSpec reads the upstream document. A missing or empty document yields
@@ -144,6 +146,9 @@ const defaultSchemas = `{
 
 func (s *spec) schema(name string) map[string]any {
 	m, _ := s.schemas[name].(map[string]any)
+	if m == nil {
+		m, _ = s.synth[name].(map[string]any)
+	}
 	return m
 }
 
