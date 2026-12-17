@@ -25,6 +25,9 @@ type Log struct {
 // Credentials (Body, Auth, Cookie) are only ever set for decoy
 // requests: real traffic never has them logged.
 type Record struct {
+	ClientTag    string `json:"client_tag,omitempty"`
+	CanaryOrigin string `json:"canary_origin,omitempty"`
+
 	TS       time.Time `json:"ts"`
 	Listener string    `json:"listener"`
 	IP       string    `json:"ip"`

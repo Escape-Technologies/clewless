@@ -181,7 +181,7 @@ func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			detail(w, http.StatusMethodNotAllowed, "Method Not Allowed")
 			return
 		}
-		rt.serve(w, r, m.params)
+		rt.serve(w, d.scoped(r, rt.kind), m.params)
 	}
 }
 

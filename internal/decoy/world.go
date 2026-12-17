@@ -13,6 +13,7 @@ import (
 // the SQL injection, the SSRF answers and the admin API all read from it, so a
 // secret found in one place is the same secret everywhere else.
 type world struct {
+	tag      string
 	title    string // human name of the app, e.g. "Example Shop"
 	slug     string // e.g. "shop"
 	domain   string // staff email domain

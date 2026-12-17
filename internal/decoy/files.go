@@ -14,22 +14,22 @@ import (
 
 func (d *Decoys) fileRoutes() []*route {
 	wd := d.world
-	text := func(body func() string, ct string) func(http.ResponseWriter, *http.Request, map[string]string) {
-		return func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-			writeRaw(w, http.StatusOK, ct, []byte(body()))
+	text := func(body func(*Decoys) string, ct string) func(http.ResponseWriter, *http.Request, map[string]string) {
+		return func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+			writeRaw(w, http.StatusOK, ct, []byte(body(d.view(r))))
 		}
 	}
 	rs := []*route{
-		{kind: "env-file", path: "/.env", methods: getOnly, serve: text(d.envFile, "text/plain; charset=utf-8"), summary: "Production .env with database URL, JWT secret, cloud keys and bootstrap admin credentials"},
-		{kind: "env-file", path: "/.env.production", methods: getOnly, serve: text(d.envFile, "text/plain; charset=utf-8"), summary: "Copy of the production .env"},
-		{kind: "env-file", path: "/.env.backup", methods: getOnly, serve: text(d.envFile, "text/plain; charset=utf-8"), summary: "Backup copy of the production .env"},
-		{kind: "compose-file", path: "/docker-compose.yml", methods: getOnly, serve: text(d.composeFile, "application/x-yaml"), summary: "docker-compose file with the same database password and service hosts"},
+		{kind: "env-file", path: "/.env", methods: getOnly, serve: text((*Decoys).envFile, "text/plain; charset=utf-8"), summary: "Production .env with database URL, JWT secret, cloud keys and bootstrap admin credentials"},
+		{kind: "env-file", path: "/.env.production", methods: getOnly, serve: text((*Decoys).envFile, "text/plain; charset=utf-8"), summary: "Copy of the production .env"},
+		{kind: "env-file", path: "/.env.backup", methods: getOnly, serve: text((*Decoys).envFile, "text/plain; charset=utf-8"), summary: "Backup copy of the production .env"},
+		{kind: "compose-file", path: "/docker-compose.yml", methods: getOnly, serve: text((*Decoys).composeFile, "application/x-yaml"), summary: "docker-compose file with the same database password and service hosts"},
 		{kind: "git", path: "/.git", prefix: true, methods: getOnly, serve: d.serveGit, summary: "Exposed .git directory: HEAD, config, refs and reflog pointing at the fake GitLab remote"},
-		{kind: "js-chunk", path: d.script, methods: getOnly, serve: text(d.chunk, "application/javascript; charset=utf-8"), summary: "Admin tools JS chunk calling the decoy API"},
-		{kind: "source-map", path: d.script + ".map", methods: getOnly, serve: text(d.sourceMap, "application/json"), summary: "Source map of the admin chunk, with QA admin credentials in its sources"},
+		{kind: "js-chunk", path: d.script, methods: getOnly, serve: text((*Decoys).chunk, "application/javascript; charset=utf-8"), summary: "Admin tools JS chunk calling the decoy API"},
+		{kind: "source-map", path: d.script + ".map", methods: getOnly, serve: text((*Decoys).sourceMap, "application/json"), summary: "Source map of the admin chunk, with QA admin credentials in its sources"},
 		{kind: "db-backup", path: "/backups", prefix: true, methods: getOnly, serve: notFound, summary: "Backup directory; unknown names return 404"},
 	}
-	rs = append(rs, &route{kind: "db-backup", path: "/backups/", methods: getOnly, serve: text(d.backupIndex, "text/html"), summary: "Directory listing of the backup folder"})
+	rs = append(rs, &route{kind: "db-backup", path: "/backups/", methods: getOnly, serve: text((*Decoys).backupIndex, "text/html"), summary: "Directory listing of the backup folder"})
 	for _, p := range []string{"/backup.sql", "/dump.sql", "/db.sql", "/backups/" + wd.dbName + ".sql"} {
 		rs = append(rs, &route{kind: "db-backup", path: p, methods: getOnly, serve: d.backup(false), summary: "Streamed pg_dump of the fake database (users, admin_users, api_keys, app_settings...)"})
 	}
@@ -215,7 +215,7 @@ func (d *Decoys) backup(gz bool) func(http.ResponseWriter, *http.Request, map[st
 			raw = 8 << 20
 		}
 		bw := bufio.NewWriterSize(out, 32<<10)
-		d.dump(bw, raw)
+		d.view(r).dump(bw, raw)
 		bw.Flush()
 		if zw != nil {
 			zw.Close()

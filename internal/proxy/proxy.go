@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Escape-Technologies/clewless/internal/client"
 )
 
 // Decoys serves deception. Handles and Kind must be cheap and side-effect
@@ -175,7 +177,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w}
 	st := &state{origin: publicOrigin(r)}
-	entry := Record{Listener: p.name, IP: clientIP(r), Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, UA: r.UserAgent()}
+	entry := Record{Listener: p.name, IP: client.IP(r), Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, UA: r.UserAgent()}
 
 	// Real routes win: API templates go upstream untouched before any decoy
 	// is consulted, and other claimed paths are checked against the upstream.
@@ -227,6 +229,20 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if detector, ok := p.decoys.(interface {
+		ClientTag(string) string
+		DecodeCanary(string) string
+	}); ok {
+		entry.ClientTag = detector.ClientTag(entry.IP)
+		for _, value := range []string{r.Header.Get("Authorization"), r.Header.Get("X-API-Key"), entry.Body, entry.Query, r.Header.Get("Cookie"), entry.Path} {
+			if value != "" {
+				if tag := detector.DecodeCanary(value); tag != "" {
+					entry.CanaryOrigin = tag
+					break
+				}
+			}
+		}
+	}
 	entry.Status = rec.status
 	if entry.Status == 0 {
 		entry.Status = http.StatusOK
@@ -262,7 +278,7 @@ func (p *Proxy) rewriteMaze(pr *httputil.ProxyRequest) {
 	pr.SetURL(p.maze)
 	origin, _ := url.Parse(publicOrigin(pr.In))
 	pr.Out.Host = origin.Host
-	pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
+	pr.Out.Header.Set("X-Forwarded-For", client.IP(pr.In))
 	pr.Out.Header.Set("X-Forwarded-Host", origin.Host)
 	pr.Out.Header.Set("X-Forwarded-Proto", origin.Scheme)
 }
@@ -299,20 +315,6 @@ func publicOrigin(r *http.Request) string {
 		host = r.Host
 	}
 	return proto + "://" + host
-}
-
-func clientIP(r *http.Request) string {
-	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
-		return ip
-	}
-	if ip := first(r.Header.Get("X-Forwarded-For")); ip != "" {
-		return ip
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func first(list string) string {
