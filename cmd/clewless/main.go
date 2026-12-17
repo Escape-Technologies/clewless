@@ -45,6 +45,7 @@ func run() error {
 		secret       = flag.String("secret", "", "seed for deterministic decoy content (default: random)")
 		minDelay     = flag.Duration("decoy-min-delay", 2*time.Second, "minimum decoy response delay")
 		maxDelay     = flag.Duration("decoy-max-delay", 6*time.Second, "maximum decoy response delay")
+		bombGiB      = flag.Int64("bomb-gib", 0, "serve the fake database backups as decompression bombs expanding to this many GiB (0 = off); meant to crash whoever unpacks them, so enable only where that is acceptable")
 		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
 		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
 		mazePrefix   = flag.String("maze-prefix", "/partners", "path prefix the maze app serves (its MAZE_PREFIX)")
@@ -85,7 +86,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
-	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Name: appName(upstream.Hostname())})
+	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Name: appName(upstream.Hostname())})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}
