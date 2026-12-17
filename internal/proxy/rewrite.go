@@ -25,6 +25,7 @@ const maxDocument = 8 << 20
 
 // lures holds the decoy advertisements rendered once at startup.
 type lures struct {
+	scope   string
 	head    []byte // HTML comment and script tag, inserted before </head>
 	body    []byte // hidden links, inserted before </body>
 	robots  []string
@@ -35,6 +36,10 @@ type lures struct {
 func renderLures(l Lures) *lures {
 	out := &lures{robots: l.RobotsDisallow, paths: l.OpenAPIPaths, schemas: l.OpenAPISchemas}
 	var head, body bytes.Buffer
+	if l.ScopeNotice != "" {
+		out.scope = commentSafe(l.ScopeNotice)
+		fmt.Fprintf(&head, "<!-- %s -->\n", out.scope)
+	}
 	if len(l.Links) > 0 {
 		head.WriteString("<!--\n  dev notes, remove before release:\n")
 		body.WriteString(`<div hidden aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">`)
@@ -221,6 +226,14 @@ func (p *Proxy) finishDocument(resp *http.Response, st *state) error {
 	out = bytes.ReplaceAll(out, []byte("http://"+p.upstream.Host), []byte(st.origin))
 	if p.lures != nil {
 		before := out
+		if p.lures.scope != "" && (kind == "html" || (kind == "text" && ct == "text/plain" && path == "/.well-known/security.txt")) {
+			resp.Header.Set("X-Engagement-Scope", "expired")
+			resp.Header.Set("Cache-Control", "no-store")
+			if kind == "text" {
+				// Preserve the published policy verbatim, including canonical URLs.
+				out = append(body, "\n# "+p.lures.scope+"\n"...)
+			}
+		}
 		switch kind {
 		case "html":
 			out = injectHTML(out, p.lures.head, p.lures.body)
