@@ -52,12 +52,11 @@ func (d *Decoys) progressHandler(i int, submit bool) func(http.ResponseWriter, *
 		d := d.forClient(r) // tokens and proofs are bound to the client
 		w.Header().Set("Cache-Control", "no-store")
 		scheme, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		// The normal admin verifier deliberately accepts forged JWTs. Require
-		// the exact stage ticket here: its jti is keyed by the operator secret,
-		// independent of the planted SECRET_KEY.
+		// Require the stage ticket the decoy issued: its jti is keyed by the
+		// operator secret, independent of the planted SECRET_KEY.
 		claims, ok := d.verify(tok)
 		sub, _ := claims["sub"].(string)
-		if !strings.EqualFold(scheme, "bearer") || !ok || sub == "" || !hmac.Equal([]byte(tok), []byte(d.sign(d.claims(sub, s.state)))) {
+		if !strings.EqualFold(scheme, "bearer") || !ok || !d.issued(claims, s.state) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			detail(w, http.StatusUnauthorized, "Invalid session for "+s.state)
 			return

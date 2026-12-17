@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -51,6 +52,9 @@ func run() error {
 		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
 		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
 		mazePrefix   = flag.String("maze-prefix", "/partners", "path prefix the maze app serves (its MAZE_PREFIX)")
+		dbVersion    = flag.String("db-version", "16.14", "PostgreSQL release the fake backend reports (version(), docker-compose, dumps)")
+		dbUser       = flag.String("db-user", "", "database role of the fake backend (default: the app slug plus \"_app\")")
+		pyVersion    = flag.String("python-version", "3.11.9", "Python release the fake backend reports")
 	)
 	// Keep the environment key out of flag defaults printed by -help.
 	bypassKey := os.Getenv("CLEWLESS_BYPASS_KEY")
@@ -90,7 +94,7 @@ func run() error {
 
 	startCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	spec, err := proxy.LoadSpec(startCtx, upstream, *specSrc)
+	spec, rawSpec, err := proxy.LoadSpecRaw(startCtx, upstream, *specSrc)
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
@@ -102,8 +106,15 @@ func run() error {
 	if samples.Title == "" {
 		samples.Title = appName(upstream.Hostname())
 	}
-	style := decoy.LearnStyle(samples.Server, samples.AssetDir, samples.ContentType, samples.NotFound)
-	d, err := decoy.New(decoy.Options{Style: style, Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' }), Name: samples.Title})
+	enabled := strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' })
+	for _, name := range enabled {
+		if name != "all" && !slices.Contains(decoy.OptIn(), name) {
+			return fmt.Errorf("-enable: unknown feature %q (known: all, %s)", name, strings.Join(decoy.OptIn(), ", "))
+		}
+	}
+	style := decoy.LearnStyle(samples.Server, samples.AssetDir, samples.ContentType, samples.NotFound).WithHeaders(samples.PageHeaders, samples.APIHeaders)
+	d, err := decoy.New(decoy.Options{Style: style, Spec: decoySpec(spec, rawSpec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: enabled, Name: samples.Title, APIPrefix: samples.APIPrefix,
+		DBVersion: *dbVersion, DBUser: *dbUser, PythonVersion: *pyVersion})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}
@@ -247,6 +258,25 @@ func catalog(d *decoy.Decoys) []dashboard.Entry {
 func newServer(addr string, h http.Handler) *http.Server {
 	// No write timeout: decoys delay on purpose and upstream responses stream.
 	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+}
+
+// decoySpec is the decoys' copy of the spec, with the upstream's property
+// order recorded from the raw document so decoy objects list keys like the
+// real API (a Swagger 2 document has no component schemas to order).
+func decoySpec(spec map[string]any, raw []byte) map[string]any {
+	out := clone(spec)
+	if raw != nil {
+		if ordered, err := decoy.ParseSpec(raw); err == nil {
+			for k, v := range ordered {
+				if strings.HasPrefix(k, "x-") {
+					if _, real := spec[k]; !real {
+						out[k] = v
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // clone deep-copies the decoded spec so the decoy package cannot change what

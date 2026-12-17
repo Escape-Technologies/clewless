@@ -17,7 +17,11 @@ func finishProgress(t *testing.T, d *Decoys, tok string) string {
 	a := defaultClient(d).world.bootstrap()
 	loginResp := do(t, d, "POST", d.base+"/admin/auth/login", string(marshal(map[string]string{"username": a.username, "password": a.password})), nil)
 	body := jsonOf(t, loginResp.body).(map[string]any)
-	if body["access_token"] != tok {
+	// Tokens carry their issue time; the session identity (jti) is stable.
+	c := defaultClient(d)
+	a1, ok1 := c.verify(body["access_token"].(string))
+	a2, ok2 := c.verify(tok)
+	if !ok1 || !ok2 || a1["jti"] != a2["jti"] {
 		t.Fatal("login was not deterministic")
 	}
 	catalog := map[string]bool{}

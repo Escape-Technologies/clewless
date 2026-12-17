@@ -245,26 +245,31 @@ func TestDeterminism(t *testing.T) {
 
 func TestPaginationAndIDs(t *testing.T) {
 	d := newTest(t)
-	page := func(q string) map[string]any {
+	// Real Example Shop lists are bare JSON arrays paged by skip/limit, and
+	// they end: so do the decoy lists.
+	page := func(q string) []any {
 		r := do(t, d, "GET", "/api/v2/users/"+q, "", nil)
 		if r.code != 200 {
 			t.Fatalf("list %s: %d %s", q, r.code, r.body)
 		}
-		return jsonOf(t, r.body).(map[string]any)
+		return jsonOf(t, r.body).([]any)
 	}
-	big := page("?skip=0&limit=40")["items"].([]any)
+	if n := len(page("")); n != 10 {
+		t.Errorf("default page size %d, want the real limit default 10", n)
+	}
+	big := page("?skip=0&limit=40")
 	second := page("?skip=20&limit=20")
-	if second["has_more"] != true || second["next"] != "/api/v2/users/?skip=40&limit=20" {
-		t.Errorf("bad page links: %v %v", second["has_more"], second["next"])
-	}
-	for i, it := range second["items"].([]any) {
+	for i, it := range second {
 		if fmt.Sprint(it) != fmt.Sprint(big[20+i]) {
 			t.Fatalf("item %d differs between page sizes", 20+i)
 		}
 	}
-	far := page("?skip=999999900&limit=100")
-	if len(far["items"].([]any)) != 100 || far["has_more"] != true {
-		t.Error("far pages must still be full")
+	users := d.gen.users.size
+	if last := page(fmt.Sprintf("?skip=%d&limit=10", users-4)); len(last) != 4 {
+		t.Errorf("last page has %d items, want 4", len(last))
+	}
+	if far := page("?skip=999999900&limit=100"); len(far) != 0 {
+		t.Error("pages past the end must be empty")
 	}
 	u := big[3].(map[string]any)
 	det := do(t, d, "GET", "/api/v2/users/"+u["id"].(string), "", nil)
@@ -275,7 +280,8 @@ func TestPaginationAndIDs(t *testing.T) {
 		t.Error("v2 user leaks no password hash")
 	}
 	// validation errors look like FastAPI's
-	if r := do(t, d, "GET", "/api/v2/users/?limit=500", "", nil); r.code != 422 || !strings.Contains(string(r.body), "less_than_equal") {
+	// products take the real products list's bounds (limit <= 100)
+	if r := do(t, d, "GET", "/api/v2/products/?limit=500", "", nil); r.code != 422 || !strings.Contains(string(r.body), "less_than_equal") {
 		t.Errorf("limit=500: %d %s", r.code, r.body)
 	}
 	if r := do(t, d, "GET", "/api/v2/orders/abc", "", nil); r.code != 422 || !strings.Contains(string(r.body), "int_parsing") {
@@ -284,7 +290,7 @@ func TestPaginationAndIDs(t *testing.T) {
 	if r := do(t, d, "GET", "/api/v2/nope", "", nil); r.code != 404 || string(r.body) != `{"detail":"Not Found"}` || r.hdr.Get("Server") != "uvicorn" {
 		t.Errorf("404: %d %s %v", r.code, r.body, r.hdr)
 	}
-	if r := do(t, d, "GET", "/api/v2/users", "", nil); r.code != 307 || r.hdr.Get("Location") != "/api/v2/users/" {
+	if r := do(t, d, "GET", "/api/v2/users", "", nil); r.code != 307 || r.hdr.Get("Location") != "http://example.com/api/v2/users/" {
 		t.Errorf("slash redirect: %d %v", r.code, r.hdr)
 	}
 }
@@ -400,7 +406,7 @@ func TestBodiesMatchSchemas(t *testing.T) {
 	d := newTest(t)
 	for _, res := range d.spec.resources {
 		for i := 0; i < 25; i++ {
-			id := d.gen.idAt(res, i*37)
+			id := d.gen.idAt(res, i*37%res.size) // rows only exist within the table
 			r := do(t, d, "GET", fmt.Sprintf("/api/v2/%s/%v", res.name, id), "", nil)
 			if r.code != 200 {
 				t.Fatalf("%s/%v: %d", res.name, id, r.code)
@@ -481,10 +487,14 @@ func TestCredentialChain(t *testing.T) {
 	if code, msg := login(t, d, "o'brien", "x"); code != 500 || !strings.Contains(msg, "psycopg2.errors.SyntaxError") {
 		t.Errorf("login quote: %d %s", code, msg)
 	}
-	// a token forged with the leaked SECRET_KEY is accepted too
+	// a token forged with the leaked SECRET_KEY or alg none does not skip
+	// the sign-in steps: it is refused like a revoked session
 	forged := defaultClient(d).sign(map[string]any{"sub": "me", "role": "admin"})
-	if r := do(t, d, "GET", "/api/v2/admin/api-keys", "", map[string]string{"Authorization": "Bearer " + forged}); r.code != 200 {
-		t.Errorf("forged token: %d", r.code)
+	none := b64([]byte(`{"alg":"none","typ":"JWT"}`)) + "." + b64([]byte(`{"sub":"me","role":"admin"}`)) + "."
+	for _, tok := range []string{forged, none} {
+		if r := do(t, d, "GET", "/api/v2/admin/api-keys", "", map[string]string{"Authorization": "Bearer " + tok}); r.code != 401 {
+			t.Errorf("forged token: %d", r.code)
+		}
 	}
 }
 

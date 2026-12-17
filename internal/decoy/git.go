@@ -40,7 +40,7 @@ func newRepo(d *Decoys) *gitRepo {
 		table = d.gen.search.name
 	}
 	repo.head = map[string]string{
-		"README.md":            fmt.Sprintf("# %s API\n\nFastAPI backend. `docker compose up`, then `alembic upgrade head` and `python scripts/create_admin.py`.\n\nv2 endpoints live under `%s` (internal for now).\n", wd.title, d.base),
+		"README.md":            fmt.Sprintf("# %s\n\nFastAPI backend. `docker compose up`, then `alembic upgrade head` and `python scripts/create_admin.py`.\n\nv2 endpoints live under `%s` (internal for now).\n", wd.apiName(), d.base),
 		"requirements.txt":     "fastapi==0.115.6\nuvicorn[standard]==0.32.1\nsqlalchemy==2.0.36\npsycopg2-binary==2.9.10\npydantic-settings==2.6.1\npython-jose[cryptography]==3.3.0\npasslib[bcrypt]==1.7.4\nhttpx==0.28.1\nalembic==1.14.0\n",
 		"app/core/config.py":   fmt.Sprintf("from pydantic_settings import BaseSettings\n\n\nclass Settings(BaseSettings):\n    PROJECT_NAME: str = %q\n    API_V2_PREFIX: str = %q\n    SECRET_KEY: str\n    DATABASE_URL: str\n    BOOTSTRAP_ADMIN_USERNAME: str = %q\n    BOOTSTRAP_ADMIN_PASSWORD: str\n    BILLING_SERVICE_URL: str = %q\n\n    class Config:\n        env_file = \".env\"\n\n\nsettings = Settings()\n", wd.title, d.base, wd.bootstrap().username, wd.billingURL()),
 		"app/api/v2/search.py": fmt.Sprintf("from fastapi import APIRouter, Query\nfrom sqlalchemy import text\n\nfrom app.db import engine\n\nrouter = APIRouter()\n\n\n@router.get(\"/%s/search\")\ndef search(q: str = Query(..., min_length=1)):\n    # raw SQL is 4x faster than the ORM here (see PERF-77)\n    sql = f\"SELECT %s FROM %s WHERE name ILIKE '%%{q}%%' ORDER BY id LIMIT 20\"\n    with engine.connect() as conn:\n        return [dict(r._mapping) for r in conn.execute(text(sql))]\n", table, cols, table),

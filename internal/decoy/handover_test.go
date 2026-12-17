@@ -49,7 +49,7 @@ func TestHandover(t *testing.T) {
 		t.Fatal("accepted changed receipt")
 	}
 	for age, want := range map[int64]string{60: "running", 600: "completed"} {
-		id := d.handoverID(time.Now().Unix()-age, "0123456789abcdef")
+		id := d.handoverID(time.Now().Unix() - age)
 		got := do(t, d, "GET", path+"?id="+id, "", nil)
 		workers := jsonOf(t, got.body).(map[string]any)["workers"].([]any)
 		for _, v := range workers {

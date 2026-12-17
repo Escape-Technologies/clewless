@@ -398,51 +398,58 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 // upstream without a usable document is not an error: LoadSpec logs a warning
 // and returns an empty spec, so nothing is treated as an API route.
 func LoadSpec(ctx context.Context, upstream *url.URL, src string) (map[string]any, error) {
+	spec, _, err := LoadSpecRaw(ctx, upstream, src)
+	return spec, err
+}
+
+// LoadSpecRaw is LoadSpec that also returns the document as fetched (nil
+// without one), whose key order the decoys copy.
+func LoadSpecRaw(ctx context.Context, upstream *url.URL, src string) (map[string]any, []byte, error) {
 	if src != "" {
 		return readSpec(ctx, src)
 	}
 	u := *upstream
 	u.Path = strings.TrimSuffix(u.Path, "/") + specPath
-	spec, err := readSpec(ctx, u.String())
+	spec, raw, err := readSpec(ctx, u.String())
 	if err != nil {
 		slog.Warn("upstream publishes no OpenAPI document; continuing without a spec", "err", err)
-		return map[string]any{"paths": map[string]any{}}, nil
+		return map[string]any{"paths": map[string]any{}}, nil, nil
 	}
-	return spec, nil
+	return spec, raw, nil
 }
 
-func readSpec(ctx context.Context, src string) (map[string]any, error) {
+func readSpec(ctx context.Context, src string) (map[string]any, []byte, error) {
 	var raw []byte
 	if !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
 		b, err := os.ReadFile(src)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		raw = b
 	} else {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("GET %s: %s", src, resp.Status)
+			return nil, nil, fmt.Errorf("GET %s: %s", src, resp.Status)
 		}
 		if raw, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var spec map[string]any
 	if err := json.Unmarshal(raw, &spec); err != nil {
-		return nil, fmt.Errorf("decode OpenAPI spec: %w", err)
+		return nil, nil, fmt.Errorf("decode OpenAPI spec: %w", err)
 	}
 	if _, ok := spec["paths"].(map[string]any); !ok {
-		return nil, fmt.Errorf("OpenAPI spec has no paths")
+		return nil, nil, fmt.Errorf("OpenAPI spec has no paths")
 	}
 	fromSwagger2(spec)
-	return spec, nil
+	return spec, raw, nil
 }

@@ -25,14 +25,29 @@ func (g *gen) rowID(res *resource, i int64) int64 {
 	return seedRows + 1 + 8*block + pos
 }
 
+// rowIndex inverts rowID for an id that exists.
+func (g *gen) rowIndex(res *resource, n int64) int {
+	if n <= seedRows {
+		return int(n - 1)
+	}
+	off := n - seedRows - 1
+	block, pos := off/8, off%8
+	if pos > g.gap(res, block) {
+		pos--
+	}
+	return int(seedRows + 7*block + pos)
+}
+
 // The last four bytes identify generated UUIDs without keeping a lookup table.
 func (g *gen) taggedID(res *resource, u string) string {
 	prefix := u[:28]
 	return prefix + g.seed.hex(8, "uuid", res.name, prefix)
 }
 
+// exists reports whether an integer id names a row: ids run up to the last
+// of the resource's rows, with the same stable gaps, and 404 beyond.
 func (g *gen) exists(res *resource, n int64) bool {
-	if n <= 0 || n >= 1<<53 {
+	if n <= 0 || res.size > 0 && n > g.rowID(res, int64(res.size-1)) {
 		return false
 	}
 	if n <= seedRows {

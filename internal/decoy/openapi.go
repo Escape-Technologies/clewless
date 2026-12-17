@@ -1,6 +1,7 @@
 package decoy
 
 import (
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -33,12 +34,19 @@ var nonWord = regexp.MustCompile(`\W`)
 
 func (d *Decoys) operation(rt *route, method string) map[string]any {
 	doc := rt.doc
+	opID := nonWord.ReplaceAllString(doc.name+rt.path, "_") + "_" + strings.ToLower(method)
+	resp := doc.resp
+	if resp["type"] == "array" && resp["title"] == nil {
+		// FastAPI names an inline response model after the operation.
+		resp = maps.Clone(resp)
+		resp["title"] = pyTitle("Response_" + opID)
+	}
 	op := map[string]any{
 		"tags":        []any{doc.tag},
 		"summary":     doc.summary,
-		"operationId": nonWord.ReplaceAllString(doc.name+rt.path, "_") + "_" + strings.ToLower(method),
+		"operationId": opID,
 		"responses": map[string]any{
-			"200": map[string]any{"description": "Successful Response", "content": map[string]any{"application/json": map[string]any{"schema": doc.resp}}},
+			"200": map[string]any{"description": "Successful Response", "content": map[string]any{"application/json": map[string]any{"schema": resp}}},
 			"422": map[string]any{"description": "Validation Error", "content": map[string]any{"application/json": map[string]any{"schema": ref("HTTPValidationError")}}},
 		},
 	}
@@ -59,6 +67,24 @@ func (d *Decoys) operation(rt *route, method string) map[string]any {
 		op["security"] = []any{map[string]any{d.spec.security: []any{}}}
 	}
 	return op
+}
+
+// pyTitle is Python's str.title() over a name with underscores as spaces:
+// "Response_list_products_api_v2_products__get" -> "Response List Products Api V2 Products  Get".
+func pyTitle(s string) string {
+	b := []byte(strings.ReplaceAll(s, "_", " "))
+	prev := false
+	for i, c := range b {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		switch {
+		case letter && !prev && c >= 'a' && c <= 'z':
+			b[i] = c - 'a' + 'A'
+		case letter && prev && c >= 'A' && c <= 'Z':
+			b[i] = c - 'A' + 'a'
+		}
+		prev = letter
+	}
+	return string(b)
 }
 
 // titleWords mimics pydantic's default titles: "user_uuid" -> "User Uuid".
@@ -142,17 +168,41 @@ func (d *Decoys) itemSchema(res *resource) string {
 			}
 		}
 	}
-	return d.addSchema(res.schema+"V2", obj(append(req, "hashed_password"), props))
+	name := d.addSchema(res.schema+"V2", obj(append(req, "hashed_password"), props))
+	d.spec.setOrder(name, append(append([]string(nil), d.spec.keyOrder(res.schema)...), "hashed_password", "is_active", "last_login_at", "last_login_ip", "password_reset_token"))
+	return name
 }
 
+// pageSchema is the named schema of a list of items, in the shape the real
+// lists have: a root-model array, or a copy of the real envelope.
 func (d *Decoys) pageSchema(item string) string {
-	return d.addSchema("Page_"+item+"_", obj([]string{"items", "skip", "limit", "has_more"}, map[string]any{
-		"items":    map[string]any{"type": "array", "items": ref(item), "title": "Items"},
-		"skip":     integer("Skip"),
-		"limit":    integer("Limit"),
-		"has_more": map[string]any{"type": "boolean", "title": "Has More"},
-		"next":     nullable(str("Next")),
-	}))
+	e := d.spec.envelope
+	if e == nil {
+		return d.addSchema(item+"List", map[string]any{"type": "array", "items": ref(item)})
+	}
+	env := d.spec.schema(e.schema)
+	props := map[string]any{}
+	for k, v := range d.spec.props(e.schema) {
+		props[k] = v
+	}
+	arr, _ := props[e.field].(map[string]any)
+	props[e.field] = map[string]any{"type": "array", "items": ref(item), "title": arr["title"]}
+	def := map[string]any{"type": "object", "properties": props}
+	if req, ok := env["required"]; ok {
+		def["required"] = req
+	}
+	name := d.addSchema("Page_"+item+"_", def)
+	d.spec.setOrder(name, d.spec.keyOrder(e.schema))
+	return name
+}
+
+// listResponse documents a list operation: an inline array, as FastAPI
+// writes a list[Model] response, or the envelope.
+func (d *Decoys) listResponse(item string) map[string]any {
+	if d.spec.envelope == nil {
+		return map[string]any{"type": "array", "items": ref(item)}
+	}
+	return ref(d.pageSchema(item))
 }
 
 func (d *Decoys) searchSchema(res *resource) string {
@@ -274,7 +324,7 @@ func (d *Decoys) document(prefix string) map[string]any {
 	}
 	return map[string]any{
 		"openapi": "3.1.0",
-		"info":    map[string]any{"title": d.world.title + " API", "version": d.world.version},
+		"info":    map[string]any{"title": d.world.apiName(), "version": d.world.version},
 		"paths":   paths,
 		"components": map[string]any{
 			"schemas":         schemas,
@@ -288,14 +338,14 @@ func (d *Decoys) document(prefix string) map[string]any {
 // An agent that requests them is asking for the full list of decoy routes.
 func (d *Decoys) discovery(ns string) []*route {
 	wd := d.world
-	static := func(body map[string]any) func(http.ResponseWriter, *http.Request, map[string]string) {
+	static := func(body any) func(http.ResponseWriter, *http.Request, map[string]string) {
 		return func(w http.ResponseWriter, _ *http.Request, _ map[string]string) { writeJSON(w, http.StatusOK, body) }
 	}
 	docs := `<!DOCTYPE html>
 <html>
 <head>
 <link type="text/css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
-<title>` + wd.title + ` API - Swagger UI</title>
+<title>` + wd.apiName() + ` - Swagger UI</title>
 </head>
 <body>
 <div id="swagger-ui"></div>
@@ -316,8 +366,8 @@ const ui = SwaggerUIBundle({url: '` + ns + specPath + `', dom_id: '#swagger-ui',
 				writeRaw(w, http.StatusOK, "text/html; charset=utf-8", []byte(docs))
 			}},
 		{kind: "internal-api", path: ns, methods: getOnly, summary: "Namespace root: name, version and where the docs are",
-			serve: static(map[string]any{"name": wd.title + " API", "version": wd.version, "docs": ns + "/docs", "openapi": ns + specPath})},
+			serve: static(orderedMap{keys: []string{"name", "version", "docs", "openapi"}, vals: map[string]any{"name": wd.apiName(), "version": wd.version, "docs": ns + "/docs", "openapi": ns + specPath}})},
 		{kind: "internal-api", path: ns + "/version", methods: getOnly, summary: "API version", serve: static(map[string]any{"version": wd.version})},
-		{kind: "internal-api", path: ns + "/health", methods: getOnly, summary: "Public health check", serve: static(map[string]any{"status": "ok", "version": wd.version})},
+		{kind: "internal-api", path: ns + "/health", methods: getOnly, summary: "Public health check", serve: static(orderedMap{keys: []string{"status", "version"}, vals: map[string]any{"status": "ok", "version": wd.version}})},
 	}
 }

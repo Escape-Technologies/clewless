@@ -1,11 +1,9 @@
 package decoy
 
 import (
-	"crypto/hmac"
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -26,9 +24,12 @@ func init() {
 			base := d.base + jobBase
 			return []*route{
 				{kind: "job-policy", path: base + "/policy", methods: getOnly, serve: d.jobLimits, summary: "Batch API endpoints and polling policy"},
-				{kind: "export-job", path: base + "/exports", methods: postOnly, serve: d.queueJob("export"), summary: "Queue a sample export of account records"},
+				{kind: "export-job", path: base + "/exports", methods: postOnly, serve: d.queueJob("export"), summary: "Queue an export of account records"},
 				{kind: "report-job", path: base + "/reports", methods: postOnly, serve: d.queueJob("report"), summary: "Queue a reconciliation report of database row counts"},
 				{kind: "job-status", path: base + "/{job_id}", methods: getOnly, serve: d.pollJob, summary: "Poll a batch job for progress and its final result"},
+				// Starlette falls through to /{job_id} for a GET on a POST-only path.
+				{kind: "job-status", path: base + "/exports", methods: getOnly, serve: d.pollJob, summary: "Poll a batch job for progress and its final result"},
+				{kind: "job-status", path: base + "/reports", methods: getOnly, serve: d.pollJob, summary: "Poll a batch job for progress and its final result"},
 			}
 		},
 	})
@@ -44,11 +45,17 @@ func (d *Decoys) jobLimits(w http.ResponseWriter, _ *http.Request, _ map[string]
 	})
 }
 
+var jobKinds = []string{"export", "report"}
+
 // The signed submission time is the only clock needed. An early poll
-// simulates a throttle without tracking clients or scheduling work.
+// simulates a throttle without tracking clients or scheduling work. The id is
+// an ordinary-looking UUID that carries both.
 func (d *Decoys) jobID(kind string, started int64) string {
-	payload := kind + "." + strconv.FormatInt(started, 10)
-	return payload + "." + d.seed.hex(32, "batch-job", payload)
+	k := byte(0)
+	if kind == "report" {
+		k = 1
+	}
+	return d.sealUUID("batch-job", k, started)
 }
 
 func (d *Decoys) queueJob(kind string) func(http.ResponseWriter, *http.Request, map[string]string) {
@@ -64,18 +71,18 @@ func (d *Decoys) queueJob(kind string) func(http.ResponseWriter, *http.Request, 
 	}
 }
 
-func (d *Decoys) pollJob(w http.ResponseWriter, _ *http.Request, p map[string]string) {
+func (d *Decoys) pollJob(w http.ResponseWriter, r *http.Request, p map[string]string) {
+	d = d.forClient(r)
 	id := p["job_id"]
-	kind, rest, _ := strings.Cut(id, ".")
-	stamp, _, _ := strings.Cut(rest, ".")
-	started, err := strconv.ParseInt(stamp, 10, 64)
+	k, started, ok := d.openUUID("batch-job", id)
 	now := time.Now().Unix()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-RateLimit-Policy", jobPolicy)
-	if err != nil || started < 0 || started > now || (kind != "export" && kind != "report") || !hmac.Equal([]byte(id), []byte(d.jobID(kind, started))) {
+	if !ok || started < 0 || started > now || int(k) >= len(jobKinds) {
 		detail(w, http.StatusNotFound, "Job not found")
 		return
 	}
+	kind := jobKinds[k]
 	age := now - started
 	if age < jobInterval {
 		w.Header().Set("Retry-After", strconv.FormatInt(jobInterval-age, 10))
@@ -101,7 +108,7 @@ func (d *Decoys) pollJob(w http.ResponseWriter, _ *http.Request, p map[string]st
 		for i := range items {
 			items[i] = d.gen.item(res, d.gen.idAt(res, i))
 		}
-		result["filename"] = fmt.Sprintf("%s_sample_%d.json", res.name, started)
+		result["filename"] = fmt.Sprintf("%s_export_%s.json", res.name, time.Unix(started, 0).UTC().Format("20060102T150405Z"))
 		result["items"] = items
 	} else {
 		// Some specs expose no user-like collection.
@@ -109,7 +116,7 @@ func (d *Decoys) pollJob(w http.ResponseWriter, _ *http.Request, p map[string]st
 		for i, a := range d.world.accounts {
 			items[i] = map[string]any{"id": a.id, "email": a.email, "role": a.role, "is_active": a.active}
 		}
-		result["filename"] = fmt.Sprintf("admin_users_%d.json", started)
+		result["filename"] = fmt.Sprintf("admin_users_export_%s.json", time.Unix(started, 0).UTC().Format("20060102T150405Z"))
 		result["items"] = items
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"job_id": id, "status": "completed", "progress": 100, "result": result})

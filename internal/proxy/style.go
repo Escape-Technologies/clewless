@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,58 @@ type Samples struct {
 	Server, ContentType string
 	NotFound            []byte
 	AssetDir, Title     string
+
+	// PageHeaders and APIHeaders are the upstream's own response headers
+	// (security headers, Via, Server) on a page and on a missing API route,
+	// limited to styleHeaders, so decoys answer with the same set.
+	PageHeaders, APIHeaders http.Header
+
+	// APIPrefix is where the upstream's API lives when it publishes no
+	// spec (e.g. /api/v1), learned from its SPA bundle or a probe.
+	APIPrefix string
+}
+
+// styleHeaders are the response headers a decoy copies from the upstream.
+// Nothing request-specific or secret: no cookies, dates, lengths or ids.
+var styleHeaders = []string{"Server", "Via", "Strict-Transport-Security", "X-Frame-Options", "X-Content-Type-Options",
+	"Referrer-Policy", "Permissions-Policy", "Content-Security-Policy", "Cross-Origin-Opener-Policy",
+	"Cross-Origin-Resource-Policy", "Cross-Origin-Embedder-Policy", "X-XSS-Protection", "X-Powered-By"}
+
+func styleOf(h http.Header) http.Header {
+	out := http.Header{}
+	for _, k := range styleHeaders {
+		if v := h.Get(k); v != "" && len(v) <= 512 && !strings.ContainsAny(v, "\r\n") {
+			out.Set(k, v)
+		}
+	}
+	return out
+}
+
+// apiProbePath is a path under the spec's most common two-segment prefix
+// (e.g. /api/v1) that the upstream does not serve, or "" without a spec.
+func (rt *routes) apiProbePath(nonce string) string {
+	count := map[string]int{}
+	best, n := "", 0
+	for _, t := range rt.api {
+		if len(t) < 2 {
+			continue
+		}
+		k := "/" + t[0]
+		if t[1] != wild && len(t) > 2 {
+			k += "/" + t[1]
+		}
+		if t[0] == wild || strings.Contains(k, wild) {
+			continue
+		}
+		count[k]++
+		if count[k] > n || (count[k] == n && k < best) {
+			best, n = k, count[k]
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return best + "/" + nonce
 }
 
 // Discover prepares this listener before its decoys are built. New reuses

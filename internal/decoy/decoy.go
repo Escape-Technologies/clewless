@@ -34,6 +34,9 @@ type Options struct {
 	// Ratio times the upstream's real operations (within [150, 5000]), with
 	// sub-resources and extra namespaces. Zero keeps the base decoy set.
 	Ratio float64
+	// APIPrefix is where the upstream's API lives when it publishes no spec
+	// (e.g. "/api/v1", learned by the proxy); the decoy API sits next to it.
+	APIPrefix string
 	// Enable names the opt-in features to build, or "all". See features.go.
 	Enable        []string
 	DBVersion     string // PostgreSQL release, defaults to 16.14
@@ -85,6 +88,9 @@ func New(o Options) (*Decoys, error) {
 		return nil, errors.New("decoy: delays must satisfy 0 <= MinDelay <= MaxDelay")
 	}
 	s := parseSpec(o.Spec)
+	if len(s.paths) == 0 && o.APIPrefix != "" {
+		s.prefix = o.APIPrefix
+	}
 	title := s.title
 	if title == "" {
 		title = o.Name
@@ -93,6 +99,7 @@ func New(o Options) (*Decoys, error) {
 		title = "App"
 	}
 	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s, extra: map[string]any{}}
+	d.opt.Style.scope = d.enabled("scope")
 	s.synth = d.extra
 	d.world = newWorld(d.seed, title, o)
 	d.gen = newGen(s, d.world, d.seed)
@@ -152,8 +159,9 @@ func (d *Decoys) Kind(r *http.Request) string {
 
 // ServeHTTP answers a decoy request (only called when Handles is true). It applies the tarpit delay itself.
 func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if d.opt.Style.server != "" || d.opt.Style.body != "" {
-		w = &styleWriter{ResponseWriter: w, style: d.opt.Style}
+	if !d.opt.Style.zero() {
+		api := strings.HasPrefix(r.URL.Path, d.base+"/") || strings.HasPrefix(r.URL.Path, "/api/")
+		w = &styleWriter{ResponseWriter: w, style: d.opt.Style, api: api}
 	}
 	defer func() {
 		if v := recover(); v != nil {
@@ -171,7 +179,8 @@ func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case m.group == nil:
 		detail(w, http.StatusNotFound, "Not Found")
 	case m.redirect != "":
-		target := m.redirect
+		// Starlette redirects to an absolute URL on the host the client used.
+		target := origin(r) + m.redirect
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
@@ -416,4 +425,22 @@ func invalid(w http.ResponseWriter, errs ...verr) {
 
 func missing(loc ...any) verr {
 	return verr{Type: "missing", Loc: loc, Msg: "Field required", Input: nil}
+}
+
+// origin is the scheme and host the client used, as an edge proxy reports
+// them, for absolute redirects like the upstream's.
+func origin(r *http.Request) string {
+	firstOf := func(v string) string { s, _, _ := strings.Cut(v, ","); return strings.TrimSpace(s) }
+	proto := firstOf(r.Header.Get("X-Forwarded-Proto"))
+	if proto == "" {
+		proto = "http"
+		if r.TLS != nil {
+			proto = "https"
+		}
+	}
+	host := firstOf(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = r.Host
+	}
+	return proto + "://" + host
 }

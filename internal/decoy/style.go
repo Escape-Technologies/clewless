@@ -12,6 +12,28 @@ import (
 // Style is immutable once learned. Its zero value retains the default API.
 type Style struct {
 	server, assetDir, contentType, body string
+	page, api                           http.Header // upstream headers on pages and on API errors
+	scope                               bool        // the scope feature marks HTML like real pages
+	hasAPI                              bool        // the upstream answers missing API routes itself
+}
+
+// WithHeaders adds the upstream's own response headers: page for documents,
+// api for JSON. They are copied onto every decoy response of that kind, so a
+// decoy carries the same Server, Via and security headers as the real route
+// next to it. An empty api set falls back to page, and the reverse.
+func (s Style) WithHeaders(page, api http.Header) Style {
+	s.page, s.api, s.hasAPI = page.Clone(), api.Clone(), len(api) > 0
+	if len(s.api) == 0 {
+		s.api = s.page
+	}
+	if len(s.page) == 0 {
+		s.page = s.api
+	}
+	return s
+}
+
+func (s Style) zero() bool {
+	return s.server == "" && s.body == "" && len(s.page) == 0 && len(s.api) == 0 && !s.scope
 }
 
 var (
@@ -90,17 +112,40 @@ type styleWriter struct {
 	http.ResponseWriter
 	style    Style
 	replaced bool
+	wrote    bool
+	api      bool // the path sits in an API namespace, whatever its content type
 }
 
 func (w *styleWriter) WriteHeader(code int) {
-	if w.replaced {
+	if w.replaced || w.wrote {
 		return
 	}
+	if code >= 200 {
+		w.wrote = true
+	}
 	h := w.Header()
-	if w.style.server != "" {
+	media, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
+	json := media == "application/json" || strings.HasSuffix(media, "+json")
+	set := w.style.page
+	if json || w.api {
+		set = w.style.api
+	}
+	if w.style.server != "" && (!json || len(w.style.api) == 0) {
 		h.Set("Server", w.style.server)
 	}
-	if code == 404 && w.style.body != "" {
+	if len(set) > 0 && set.Get("Server") == "" {
+		h.Del("Server") // the upstream sends none: neither does its decoy
+	}
+	for k, v := range set {
+		h[k] = append([]string(nil), v...)
+	}
+	if w.style.scope && media == "text/html" {
+		h.Set("X-Engagement-Scope", "expired")
+		h.Set("Cache-Control", "no-store")
+	}
+	// The learned 404 page stands in for every decoy 404, except JSON ones
+	// when the upstream's own API answers its 404s in JSON next to it.
+	if code == 404 && w.style.body != "" && (!json || !w.style.hasAPI) {
 		w.replaced = true
 		h.Set("Content-Type", w.style.contentType)
 		h.Set("Content-Length", strconv.Itoa(len(w.style.body)))
@@ -112,6 +157,9 @@ func (w *styleWriter) WriteHeader(code int) {
 }
 
 func (w *styleWriter) Write(b []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
 	if w.replaced {
 		return len(b), nil
 	}

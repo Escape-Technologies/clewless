@@ -61,3 +61,15 @@ func (d *Decoys) featureLinks() []Link {
 	}
 	return ls
 }
+
+// OptIn lists the opt-in feature names that -enable accepts besides "all".
+func OptIn() []string {
+	var out []string
+	for _, f := range features {
+		if f.optIn {
+			out = append(out, f.name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
