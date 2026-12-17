@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clewless · pebbles</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>clewless <span class="dim">· pebbles</span></h1>
+  <span id="status" class="dim">connecting…</span>
+</header>
+<section id="counters" class="cards"></section>
+<main>
+  <section>
+    <h2>Decoy map <span class="dim" id="map-sum"></span></h2>
+    <div id="map"></div>
+  </section>
+  <section>
+    <h2>Live feed
+      <span class="toggles" id="classes">
+        <label><input type="checkbox" value="real" checked> real</label>
+        <label><input type="checkbox" value="lure" checked> lure</label>
+        <label><input type="checkbox" value="decoy" checked> decoy</label>
+      </span>
+    </h2>
+    <div class="scroll"><table id="feed"><thead><tr><th>time</th><th>listener</th><th>client</th><th>class</th><th>status</th><th>request</th><th>ms</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+<section>
+  <h2>Trails <span class="dim">(clients with decoy hits; consecutive repeats collapsed)</span></h2>
+  <div class="scroll"><table id="trails"><thead><tr><th>client</th><th>first seen</th><th>real / lure / decoy</th><th>time wasted</th><th>pebbles</th></tr></thead><tbody></tbody></table></div>
+</section>
+<section>
+  <h2>Captures</h2>
+  <div class="scroll"><table id="captures"><thead><tr><th>last seen</th><th>type</th><th>value</th><th>client</th><th>request</th><th>count</th><th>note</th></tr></thead><tbody></tbody></table></div>
+</section>
+</body>
+</html>
