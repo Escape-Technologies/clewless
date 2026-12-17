@@ -116,11 +116,36 @@ func parseSpec(doc map[string]any) *spec {
 			s.prefix, best = p, prefixes[p]
 		}
 	}
-	if s.prefix == "/" {
-		s.prefix = ""
-	}
+	s.prefix = staticPrefix(s.prefix)
 	return s
 }
+
+// staticPrefix reduces the prefix shared by most resources to a concrete API
+// root the decoys can be mounted beside: it stops before the first path
+// parameter ("/api/v1/repos/{owner}/{repo}" on a code host, where resources
+// are nested under their repository) and, when a version segment is left,
+// right after it, so that the fake API is the next version of the real one.
+func staticPrefix(prefix string) string {
+	segs := splitPath(prefix)
+	for i, seg := range segs {
+		if isParam(seg) {
+			segs = segs[:i]
+			break
+		}
+	}
+	for i := len(segs) - 1; i >= 0; i-- {
+		if versionRe.MatchString(segs[i]) {
+			segs = segs[:i+1]
+			break
+		}
+	}
+	if len(segs) == 0 {
+		return ""
+	}
+	return "/" + strings.Join(segs, "/")
+}
+
+var versionRe = regexp.MustCompile(`^v\d+$`)
 
 // defaultSpec stands in for an app without an OpenAPI document. Its schemas
 // shape the decoy data only: it declares no real paths, so nothing collides.
