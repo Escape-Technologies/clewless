@@ -239,6 +239,7 @@ func (d *Decoys) buildLures() Lures {
 	}
 	links = append(links, d.featureLinks()...)
 	return Lures{
+		Comment:        d.breadcrumb(releasePath),
 		RobotsDisallow: []string{B + "/admin/", B + "/internal/", "/backups/", "/.git/"},
 		Links:          links,
 		Script:         d.script,

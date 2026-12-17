@@ -30,7 +30,7 @@ func newRepo(d *Decoys) *gitRepo {
 		"COMMIT_EDITMSG":           "fix: speed up product search with raw SQL\n",
 		"packed-refs":              "# pack-refs with: peeled fully-peeled sorted\n" + sha + " refs/remotes/origin/main\n",
 		"info/exclude":             "# git ls-files --others --exclude-from=.git/info/exclude\n# Lines that start with '#' are comments.\n",
-		"logs/HEAD":                fmt.Sprintf("%s %s %s <%s> %d +0100\tcommit: chore: remove .env from repo, read settings from env\n%s %s %s <%s> %d +0100\tcommit: fix: speed up product search with raw SQL\n", strings.Repeat("0", 40), prev, dev.name, dev.email, ts-86400, prev, sha, dev.name, dev.email, ts),
+		"logs/HEAD":                fmt.Sprintf("%s %s %s <%s> %d +0100\tcommit: chore: remove .env from repo, read settings from env%s\n%s %s %s <%s> %d +0100\tcommit: fix: speed up product search with raw SQL\n", strings.Repeat("0", 40), prev, dev.name, dev.email, ts-86400, d.breadcrumb(replicaPath), prev, sha, dev.name, dev.email, ts),
 		"logs/refs/heads/main":     fmt.Sprintf("%s %s %s <%s> %d +0100\tcommit: fix: speed up product search with raw SQL\n", prev, sha, dev.name, dev.email, ts),
 		"refs/remotes/origin/HEAD": "ref: refs/remotes/origin/main\n",
 	}}

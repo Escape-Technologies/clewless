@@ -270,6 +270,7 @@ func (d decoys) Lures() proxy.Lures {
 		links[i] = proxy.Link{Path: k.Path, Hint: k.Hint}
 	}
 	return proxy.Lures{
+		Comment:        l.Comment,
 		RobotsDisallow: l.RobotsDisallow,
 		Links:          links,
 		Script:         l.Script,

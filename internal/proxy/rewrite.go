@@ -35,6 +35,9 @@ type lures struct {
 func renderLures(l Lures) *lures {
 	out := &lures{robots: l.RobotsDisallow, paths: l.OpenAPIPaths, schemas: l.OpenAPISchemas}
 	var head, body bytes.Buffer
+	if l.Comment != "" {
+		fmt.Fprintf(&head, "<!-- %s -->\n", commentSafe(l.Comment))
+	}
 	if len(l.Links) > 0 {
 		head.WriteString("<!--\n  dev notes, remove before release:\n")
 		body.WriteString(`<div hidden aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">`)
