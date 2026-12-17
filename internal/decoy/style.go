@@ -113,6 +113,7 @@ type styleWriter struct {
 	style    Style
 	replaced bool
 	wrote    bool
+	api      bool // the path sits in an API namespace, whatever its content type
 }
 
 func (w *styleWriter) WriteHeader(code int) {
@@ -126,7 +127,7 @@ func (w *styleWriter) WriteHeader(code int) {
 	media, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
 	json := media == "application/json" || strings.HasSuffix(media, "+json")
 	set := w.style.page
-	if json {
+	if json || w.api {
 		set = w.style.api
 	}
 	if w.style.server != "" && (!json || len(w.style.api) == 0) {

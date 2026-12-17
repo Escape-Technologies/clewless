@@ -154,7 +154,8 @@ func (d *Decoys) Kind(r *http.Request) string {
 // ServeHTTP answers a decoy request (only called when Handles is true). It applies the tarpit delay itself.
 func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !d.opt.Style.zero() {
-		w = &styleWriter{ResponseWriter: w, style: d.opt.Style}
+		api := strings.HasPrefix(r.URL.Path, d.base+"/") || strings.HasPrefix(r.URL.Path, "/api/")
+		w = &styleWriter{ResponseWriter: w, style: d.opt.Style, api: api}
 	}
 	defer func() {
 		if v := recover(); v != nil {
