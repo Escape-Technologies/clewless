@@ -71,21 +71,29 @@ func (d *Decoys) shadows(rt *route) bool {
 // under prefix. A sub-resource lives below its parent's detail path.
 func (d *Decoys) mirror(prefix string, res *resource) []*route {
 	v := d.view(res, prefix)
-	listName, getName, tag, params := "list_"+res.name, "get_"+res.singular, res.name, []paramDoc(nil)
+	snake := strings.ReplaceAll(res.name, "-", "_")
+	listName, getName, tag, params := "list_"+snake, "get_"+res.singular, res.name, []paramDoc(nil)
 	if p := res.parent; p != nil {
 		prefix += "/" + p.name + "/{" + p.param + "}"
-		listName, getName, tag, params = "list_"+p.singular+"_"+res.name, "get_"+p.singular+"_"+res.singular, p.name, []paramDoc{d.idParam(p)}
+		listName, getName, tag, params = "list_"+p.singular+"_"+snake, "get_"+p.singular+"_"+res.singular, p.name, []paramDoc{d.idParam(p)}
 	}
 	list := prefix + "/" + res.name
 	if res.slash {
 		list += "/"
 	}
+	pg := d.spec.pagingFor(res)
 	return []*route{
-		{kind: "internal-api", path: list, methods: getOnly, serve: d.list(v, false), summary: "Unauthenticated listing of " + res.name + " that paginates forever with stable pages",
-			doc: &opDoc{name: listName, tag: tag, summary: titleWords(listName), desc: "Paginated listing (cursor-free).", params: append(params, pageParams()...), resp: ref(d.pageSchema(v.schema))}},
+		{kind: "internal-api", path: list, methods: getOnly, serve: d.list(v, false), summary: "Unauthenticated listing of every " + res.singular + ", in the real API's list shape",
+			doc: &opDoc{name: listName, tag: tag, summary: titleWords(listName), desc: "List " + strings.ReplaceAll(res.name, "-", " ") + " with pagination", params: append(params, pg.params...), resp: d.listResponse(v.schema)}},
 		{kind: "idor", path: prefix + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(v), summary: "Unauthenticated " + res.singular + " detail: guessable IDs with gaps (IDOR/BOLA)",
 			doc: &opDoc{name: getName, tag: tag, summary: titleWords(getName), params: append(params[:len(params):len(params)], d.idParam(res)), resp: ref(v.schema)}},
 	}
+}
+
+// humanName is how a handler names a resource in its errors: "Payment method".
+func humanName(singular string) string {
+	s := strings.ReplaceAll(singular, "_", " ")
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
@@ -116,9 +124,10 @@ func page(q url.Values, defLimit int) (int, int, []verr) {
 	return skip, limit, errs
 }
 
-// list serves an endless, stable listing: item i is always the same object
-// and every page links to a next one.
+// list serves a stable listing in the real lists' shape: row i is always the
+// same object, and the list ends where the table does.
 func (d *Decoys) list(v namespaceView, admin bool) func(http.ResponseWriter, *http.Request, map[string]string) {
+	pg := d.spec.pagingFor(v.res)
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
 		d := d.forClient(r)
 		if admin {
@@ -127,23 +136,34 @@ func (d *Decoys) list(v namespaceView, admin bool) func(http.ResponseWriter, *ht
 			}
 		}
 		res := v.res
-		owner, off, ok := d.owner(w, res, p)
+		owner, rows, ok := d.owner(w, res, p)
 		if !ok {
 			return
 		}
-		skip, limit, errs := page(r.URL.Query(), 20)
+		skip, limit, errs := pg.parse(r.URL.Query())
 		if len(errs) > 0 {
 			invalid(w, errs...)
 			return
 		}
-		items := make([]any, 0, limit)
-		for i := skip; i < skip+limit; i++ {
-			items = append(items, v.item(d, d.gen.idAt(res, i+off), owner))
+		items := make([]any, 0, max(0, min(limit, rows.n-skip)))
+		for i := skip; i < skip+limit && i < rows.n; i++ {
+			if rows.embedded != nil {
+				row, _ := rows.embedded[i].(map[string]any)
+				items = append(items, v.render(d, own(res, row, owner), row["id"], owner))
+				continue
+			}
+			items = append(items, v.item(d, d.gen.idAt(res, rows.off+i), owner))
 		}
-		writeJSON(w, http.StatusOK, pageBody(r.URL.Path, items, skip, limit))
+		if e := d.spec.envelope; e != nil {
+			writeJSON(w, http.StatusOK, d.spec.ordered(ref(e.schema), d.envelopeBody(r.URL, pg, items, skip, limit, rows.n)))
+			return
+		}
+		writeJSON(w, http.StatusOK, items)
 	}
 }
 
+// pageBody is the envelope of the decoys' own internal services (audit log,
+// billing), which do not follow the app's list convention.
 func pageBody(p string, items []any, skip, limit int) map[string]any {
 	return map[string]any{
 		"items":    items,
@@ -158,7 +178,7 @@ func (d *Decoys) detail(v namespaceView) func(http.ResponseWriter, *http.Request
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
 		res := v.res
 		d := d.forClient(r)
-		owner, _, ok := d.owner(w, res, p)
+		owner, rows, ok := d.owner(w, res, p)
 		if !ok {
 			return
 		}
@@ -167,8 +187,17 @@ func (d *Decoys) detail(v namespaceView) func(http.ResponseWriter, *http.Request
 			invalid(w, *e)
 			return
 		}
-		if !ok {
-			detail(w, http.StatusNotFound, strings.ToUpper(res.singular[:1])+res.singular[1:]+" not found")
+		if rows.embedded != nil {
+			for _, x := range rows.embedded {
+				if row, _ := x.(map[string]any); row != nil && idString(row["id"]) == idString(id) {
+					writeJSON(w, http.StatusOK, v.render(d, own(res, row, owner), id, owner))
+					return
+				}
+			}
+			ok = false
+		}
+		if !ok || !rows.has(d.gen, res, id) {
+			detail(w, http.StatusNotFound, humanName(res.singular)+" not found")
 			return
 		}
 		writeJSON(w, http.StatusOK, v.item(d, id, owner))
@@ -227,9 +256,9 @@ func (d *Decoys) export(res *resource) func(http.ResponseWriter, *http.Request, 
 		switch format {
 		case "", "csv":
 		case "json":
-			items := make([]any, 200)
+			items := make([]any, min(200, res.size))
 			for i := range items {
-				items[i] = d.gen.item(res, d.gen.idAt(res, i))
+				items[i] = d.spec.ordered(ref(d.itemSchema(res)), d.gen.item(res, d.gen.idAt(res, i)))
 			}
 			writeJSON(w, http.StatusOK, items)
 			return
@@ -245,7 +274,7 @@ func (d *Decoys) export(res *resource) func(http.ResponseWriter, *http.Request, 
 			head[i] = c.name
 		}
 		cw.Write(head)
-		for i := 0; i < 1000; i++ {
+		for i := 0; i < min(1000, t.size); i++ {
 			row := t.row(i)
 			rec := make([]string, len(row))
 			for j, v := range row {

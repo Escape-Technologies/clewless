@@ -45,7 +45,19 @@ func checkScaled(t *testing.T, d *Decoys) {
 		} else if want == 0 || e.Kind != "internal-api" && e.Kind != "idor" {
 			continue
 		}
-		if r := do(t, d, e.Method, samplePath(e.Path), "", nil); r.code != want {
+		p := samplePath(e.Path)
+		// A child exists under its own parent only: take its id from the
+		// parent's listing, as a client would.
+		if e.Kind == "idor" && strings.Count(e.Path, "{") == 2 {
+			list, _, _ := strings.Cut(p[:strings.LastIndex(p, "/")], "?")
+			items := jsonOf(t, do(t, d, "GET", list, "", nil).body).([]any)
+			if len(items) == 0 {
+				want = 404
+			} else {
+				p = list + "/" + idString(items[0].(map[string]any)["id"])
+			}
+		}
+		if r := do(t, d, e.Method, p, "", nil); r.code != want {
 			t.Errorf("%s %s: %d %s", e.Method, e.Path, r.code, truncate(string(r.body)))
 		}
 	}
@@ -77,7 +89,7 @@ func TestScale(t *testing.T) {
 	}
 	checkScaled(t, d)
 	// children point back at their parent; a bad parent id fails like FastAPI
-	for _, it := range jsonOf(t, do(t, d, "GET", "/api/v2/products/42/reviews?limit=3", "", nil).body).(map[string]any)["items"].([]any) {
+	for _, it := range jsonOf(t, do(t, d, "GET", "/api/v2/products/42/reviews?limit=3", "", nil).body).([]any) {
 		if it.(map[string]any)["product_id"] != 42.0 {
 			t.Errorf("review not owned by product 42: %v", it)
 		}

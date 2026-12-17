@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // spec is the part of the upstream OpenAPI document the decoys are derived
@@ -19,6 +20,19 @@ type spec struct {
 	prefix    string // common API prefix, e.g. "/api/v1"
 	resources []*resource
 	synth     map[string]any // decoy schemas, looked up after the real ones
+
+	envelope *envelope           // how real lists wrap their items; nil for bare arrays
+	paging   map[string][]any    // resource name -> query parameters of its real list
+	anyPage  []any               // the paging parameters most real lists take
+	mu       sync.Mutex          // guards order
+	order    map[string][]string // schema name -> property declaration order
+}
+
+// envelope is a real list response that wraps its items in an object, such
+// as fastapi-pagination's Page_Product_ {items, total, page, size, pages}.
+type envelope struct {
+	schema string // component schema of the wrapper
+	field  string // its array property
 }
 
 // resource is a real collection with a detail endpoint, e.g. users with
@@ -32,7 +46,46 @@ type resource struct {
 	slash    bool   // list path ends with "/" in the real API
 	size     int    // virtual row count of the backing table
 	userLike bool
+	kind     entity    // what the rows are, which shapes names, texts and counts
 	parent   *resource // set on a generated sub-resource, e.g. a product's reviews
+}
+
+// entity is the kind of thing a schema describes.
+type entity int
+
+const (
+	entityGeneric entity = iota
+	entityCatalog        // products, the things the app sells
+	entityPerson         // users, customers, authors
+	entityOrder          // orders, carts, invoices: transactions with line items
+	entityContent        // reviews, testimonials, comments: text people write
+)
+
+var orderNames = map[string]bool{"orders": true, "carts": true, "invoices": true, "payments": true, "transactions": true, "purchases": true, "checkouts": true, "bookings": true, "subscriptions": true}
+
+// kindOf classifies a schema by its fields; name is the resource's path
+// segment when there is one.
+func (s *spec) kindOf(schema, name string) entity {
+	p := s.props(schema)
+	has := func(ks ...string) bool {
+		for _, k := range ks {
+			if _, ok := p[k]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case s.userLike(schema) || has("username") || has("email") && has("first_name", "last_name", "full_name"):
+		return entityPerson
+	case orderNames[name] || has("items", "line_items", "total_price", "total_amount", "grand_total"):
+		return entityOrder
+	case has("price", "sku", "stock", "unit_price", "list_price") && !has("quantity", "product_id"):
+		return entityCatalog
+	case has("rating", "stars", "content", "body", "comment"):
+		return entityContent
+	}
+	return entityGeneric
 }
 
 // parseSpec reads the upstream document. A missing or empty document yields
@@ -42,7 +95,7 @@ func parseSpec(doc map[string]any) *spec {
 	if len(paths) == 0 {
 		return defaultSpec()
 	}
-	s := &spec{schemas: map[string]any{}, security: "HTTPBearer"}
+	s := &spec{schemas: map[string]any{}, security: "HTTPBearer", paging: map[string][]any{}}
 	if info, ok := doc["info"].(map[string]any); ok {
 		if t, ok := info["title"].(string); ok && strings.TrimSpace(t) != "" {
 			s.title = strings.TrimSpace(t)
@@ -57,6 +110,7 @@ func parseSpec(doc map[string]any) *spec {
 		}
 	}
 	s.paths = sortedKeys(paths)
+	s.readOrders(doc)
 
 	type cand struct {
 		r      *resource
@@ -66,6 +120,8 @@ func parseSpec(doc map[string]any) *spec {
 	found := map[string]*cand{}
 	lists := map[string]string{} // resource name -> list item schema
 	slashes := map[string]bool{}
+	arrays, wrapped := 0, map[envelope]int{}
+	paging := map[string]map[string][]any{} // resource name -> list prefix -> paging parameters
 	for _, p := range s.paths {
 		item, _ := paths[p].(map[string]any)
 		get, _ := item["get"].(map[string]any)
@@ -89,14 +145,34 @@ func parseSpec(doc map[string]any) *spec {
 			}
 		}
 		if n >= 1 && !isParam(segs[n-1]) && validName(segs[n-1]) {
-			if arr, ok := s.responseSchema(get)["items"].(map[string]any); ok {
-				if ref := refName(arr); ref != "" {
-					if old, ok := lists[segs[n-1]]; !ok || len(s.props(ref)) > len(s.props(old)) {
-						lists[segs[n-1]] = ref
+			ref, env := s.listItem(s.responseSchema(get))
+			if ref != "" {
+				if env == nil {
+					arrays++
+				} else {
+					wrapped[*env]++
+				}
+				if old, ok := lists[segs[n-1]]; !ok || len(s.props(ref)) > len(s.props(old)) {
+					lists[segs[n-1]] = ref
+				}
+				slashes[segs[n-1]] = slashes[segs[n-1]] || trail
+				if ps := pagingParams(get); len(ps) > 0 {
+					if paging[segs[n-1]] == nil {
+						paging[segs[n-1]] = map[string][]any{}
 					}
-					slashes[segs[n-1]] = slashes[segs[n-1]] || trail
+					paging[segs[n-1]]["/"+strings.Join(segs[:n-1], "/")] = ps
+					if len(s.anyPage) == 0 || len(ps) > len(s.anyPage) {
+						s.anyPage = ps
+					}
 				}
 			}
+		}
+	}
+	best := arrays
+	for _, e := range sortedEnvelopes(wrapped) {
+		if wrapped[e] > best {
+			env := e
+			s.envelope, best = &env, wrapped[e]
 		}
 	}
 	prefixes := map[string]int{}
@@ -106,11 +182,15 @@ func parseSpec(doc map[string]any) *spec {
 			c.r.schema = ref
 		}
 		c.r.slash = slashes[name]
+		// the list beside the detail route, not an admin list of the same name
+		if ps, ok := paging[name][c.prefix]; ok {
+			s.paging[name] = ps
+		}
 		c.r.userLike = s.userLike(c.r.schema)
 		s.resources = append(s.resources, c.r)
 		prefixes[c.prefix]++
 	}
-	best := 0
+	best = 0
 	for _, p := range sortedKeys(prefixes) {
 		if prefixes[p] > best {
 			s.prefix, best = p, prefixes[p]
@@ -118,6 +198,56 @@ func parseSpec(doc map[string]any) *spec {
 	}
 	s.prefix = staticPrefix(s.prefix)
 	return s
+}
+
+// listItem returns the item schema of a list response: a bare array of
+// references, or an object wrapping one (then env names the wrapper).
+func (s *spec) listItem(sc map[string]any) (string, *envelope) {
+	if arr, ok := sc["items"].(map[string]any); ok && sc["type"] != "object" {
+		return refName(arr), nil
+	}
+	name := refName(sc)
+	if name == "" {
+		return "", nil
+	}
+	props := s.props(name)
+	for _, k := range sortedKeys(props) {
+		p, _ := props[k].(map[string]any)
+		if p["type"] != "array" {
+			continue
+		}
+		items, _ := p["items"].(map[string]any)
+		if ref := refName(items); ref != "" && s.hasID(ref) {
+			return ref, &envelope{schema: name, field: k}
+		}
+	}
+	return "", nil
+}
+
+func sortedEnvelopes(m map[envelope]int) []envelope {
+	out := make([]envelope, 0, len(m))
+	for e := range m {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].schema+"."+out[i].field < out[j].schema+"."+out[j].field })
+	return out
+}
+
+// pagingParams returns the paging query parameters of a list operation.
+func pagingParams(op map[string]any) []any {
+	var out []any
+	ps, _ := op["parameters"].([]any)
+	for _, p := range ps {
+		pm, _ := p.(map[string]any)
+		if pm["in"] != "query" {
+			continue
+		}
+		switch pm["name"] {
+		case "skip", "offset", "limit", "page", "size", "per_page", "page_size":
+			out = append(out, pm)
+		}
+	}
+	return out
 }
 
 // staticPrefix reduces the prefix shared by most resources to a concrete API

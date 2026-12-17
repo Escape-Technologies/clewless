@@ -124,6 +124,15 @@ func newWorld(s seeder, title string, o Options) *world {
 	return w
 }
 
+// apiName is the API's display name: the title, with " API" unless it
+// already says so ("Example Shop API", not "Example Shop API API").
+func (w *world) apiName() string {
+	if f := strings.Fields(w.title); len(f) > 0 && strings.EqualFold(f[len(f)-1], "api") {
+		return w.title
+	}
+	return w.title + " API"
+}
+
 func (w *world) bootstrap() account { return w.accounts[1] }
 func (w *world) qa() account        { return w.accounts[2] }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -51,15 +52,11 @@ func newGen(s *spec, w *world, seed seeder) *gen {
 		g.search = s.resources[0]
 	}
 	for _, res := range s.resources {
-		r := seed.rng("size", res.name)
-		switch {
-		case res == g.search:
-			res.size = 300 + r.IntN(900) // small enough to scan within the SQL budget
-		case res.userLike:
-			res.size = 9000 + r.IntN(9000)
-		default:
-			res.size = 20000 + r.IntN(40000)
+		res.kind = s.kindOf(res.schema, res.name)
+		if res == g.search && res.kind == entityGeneric {
+			res.kind = entityCatalog
 		}
+		res.size = rowCount(res, seed.rng("size", res.name))
 	}
 	// A schema whose properties are a subset of a resource item schema (e.g.
 	// UserPublic of UserDetail) is a projection of that resource, so nested
@@ -86,6 +83,23 @@ func newGen(s *spec, w *world, seed seeder) *gen {
 	return g
 }
 
+// rowCount is how many rows a resource has: what a shop of this kind would
+// hold, a few times what the real API shows, so that ids beyond it 404. The
+// catalogue also stays small enough to scan within the SQL budget.
+func rowCount(res *resource, r *rand.Rand) int {
+	switch res.kind {
+	case entityCatalog:
+		return 40 + r.IntN(80)
+	case entityPerson:
+		return 1500 + r.IntN(4500)
+	case entityOrder:
+		return 3000 + r.IntN(12000)
+	case entityContent:
+		return 80 + r.IntN(320)
+	}
+	return 200 + r.IntN(1800)
+}
+
 // idAt returns the id of the i-th row (0-based) of a resource.
 func (g *gen) idAt(res *resource, i int) any {
 	if res.uuid {
@@ -105,7 +119,7 @@ func (g *gen) itemAt(res *resource, id any, depth int) map[string]any {
 	if res.parent != nil {
 		key = res.parent.name + "/" + key
 	}
-	c := &genCtx{r: g.seed.rng("item", key, idString(id)), depth: depth, res: res}
+	c := &genCtx{r: g.seed.rng("item", key, idString(id)), depth: depth, res: res, kind: res.kind}
 	o := g.object(c, g.s.schema(res.schema))
 	o["id"] = id
 	if res.userLike {
@@ -136,8 +150,28 @@ type genCtx struct {
 	r           *rand.Rand
 	depth       int
 	res         *resource
+	kind        entity // of the object being generated, which may be nested in res
 	first, last string
 	created     time.Time
+	loc         *locale
+}
+
+// nested is the context of an object embedded in c. A different entity
+// (anything with an id, or of another kind) gets its own person and place.
+func (g *gen) nested(c *genCtx, schema string) *genCtx {
+	n := &genCtx{r: c.r, depth: c.depth + 1, res: c.res, kind: c.kind}
+	if schema == "" {
+		n.first, n.last, n.loc = c.first, c.last, c.loc
+		return n
+	}
+	n.kind = g.s.kindOf(schema, "")
+	if res := g.bySchema[schema]; res != nil {
+		n.res, n.kind = res, res.kind
+	}
+	if n.kind == c.kind && !g.s.hasID(schema) {
+		n.first, n.last, n.loc = c.first, c.last, c.loc
+	}
+	return n
 }
 
 func (c *genCtx) person() (string, string) {
@@ -176,7 +210,172 @@ func (g *gen) object(c *genCtx, sc map[string]any) map[string]any {
 		}
 	}
 	fixTotal(out)
+	g.consistent(c, out, props)
 	return out
+}
+
+// consistent makes the fields of one object agree with each other: a linked
+// object and its id, a testimonial's author and its user, a product's image
+// and description and its name, a review's text and its rating.
+func (g *gen) consistent(c *genCtx, out map[string]any, props map[string]any) {
+	nullable := func(k string) bool {
+		ps, _ := props[k].(map[string]any)
+		xs, _ := ps["anyOf"].([]any)
+		for _, x := range xs {
+			if m, _ := x.(map[string]any); m["type"] == "null" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, k := range sortedKeys(out) {
+		if _, ok := out[k+"_id"]; ok && out[k] == nil && out[k+"_id"] != nil && nullable(k+"_id") {
+			out[k+"_id"] = nil
+		}
+	}
+	// Fields flattened from one sub-model (shipping_*) are all set or all null.
+	groups := map[string][]string{}
+	for k, p := range prefixGroups(props, nil) {
+		groups[p] = append(groups[p], k)
+	}
+	for _, p := range sortedKeys(groups) {
+		ks := groups[p]
+		sort.Strings(ks)
+		set := 0
+		for _, k := range ks {
+			if out[k] != nil {
+				set++
+			}
+		}
+		for _, k := range ks {
+			if set > 0 && out[k] == nil {
+				ps, _ := props[k].(map[string]any)
+				out[k] = g.value(c, k, nonNull(ps))
+			}
+		}
+	}
+	if _, guest := out["guest_name"]; guest {
+		linked := out["user"] != nil || out["user_id"] != nil
+		user, _ := out["user"].(map[string]any)
+		for _, k := range sortedKeys(out) {
+			switch {
+			case !strings.HasPrefix(k, "guest_"):
+			case linked && nullable(k):
+				out[k] = nil
+			case !linked && out[k] == nil:
+				out[k] = g.str(c, k, map[string]any{"type": "string"})
+			}
+		}
+		if !linked {
+			for _, k := range []string{"name", "role", "avatar_url"} {
+				if _, ok := out[k]; ok {
+					out[k] = out["guest_"+k]
+				}
+			}
+		} else if user != nil {
+			if _, ok := out["name"]; ok && user["username"] != nil {
+				out["name"] = user["username"]
+			}
+			if _, ok := out["avatar_url"]; ok {
+				out["avatar_url"] = user["avatar_url"]
+			}
+		}
+	} else if user, ok := out["user"].(map[string]any); ok && c.kind == entityContent && user["username"] != nil {
+		if _, ok := out["name"]; ok {
+			out["name"] = user["username"]
+		}
+	}
+	switch c.kind {
+	case entityCatalog:
+		name, _ := out["name"].(string)
+		if name == "" {
+			name, _ = out["title"].(string)
+		}
+		if name == "" {
+			return
+		}
+		if d, ok := out["description"].(string); ok && d != "" {
+			out["description"] = g.productDescription(c.r, name)
+		}
+		for _, k := range []string{"image_url", "image", "thumbnail_url", "photo_url"} {
+			if v, ok := out[k].(string); ok && v != "" {
+				out[k] = g.imagePath(c, props[k], slug(name))
+			}
+		}
+	case entityContent:
+		rating, ok := num(out["rating"])
+		if !ok {
+			rating, ok = num(out["stars"])
+		}
+		if !ok {
+			return
+		}
+		review := out["product_id"] != nil || out["product"] != nil || out["title"] != nil
+		if review && nullable("image_url") && c.r.IntN(5) != 0 {
+			out["image_url"] = nil // few reviewers upload a photo
+		}
+		title, body := g.reviewText(c.r, int(rating))
+		if !review {
+			body = g.testimonial(c.r)
+			if rating < 4 {
+				out["rating"] = int64(4 + c.r.IntN(2))
+			}
+		}
+		for _, k := range []string{"content", "body", "comment", "text"} {
+			if v, ok := out[k].(string); ok && v != "" {
+				out[k] = body
+			}
+		}
+		if v, ok := out["title"].(string); ok && v != "" {
+			out["title"] = title
+		}
+	}
+}
+
+// imagePath names a product picture after the product, under the directory
+// and with the extension of the schema's example when it gives one.
+func (g *gen) imagePath(c *genCtx, raw any, name string) string {
+	dir, ext := "/static/products/", ".png"
+	if c.res != nil && c.res.parent == nil {
+		dir = "/static/" + c.res.name + "/"
+	}
+	if ex, ok := example(raw).(string); ok {
+		if i := strings.LastIndex(ex, "/"); i >= 0 {
+			dir = ex[:i+1]
+		}
+		if j := strings.LastIndex(ex, "."); j > strings.LastIndex(ex, "/") {
+			ext = ex[j:]
+		}
+	}
+	return dir + name + ext
+}
+
+// nonNull returns the first non-null option of a nullable schema.
+func nonNull(sc map[string]any) map[string]any {
+	xs, _ := sc["anyOf"].([]any)
+	for _, x := range xs {
+		if m, _ := x.(map[string]any); m != nil && m["type"] != "null" {
+			return m
+		}
+	}
+	return sc
+}
+
+// example returns one of the values a schema gives as example, or nil.
+func example(raw any) any {
+	sc, _ := raw.(map[string]any)
+	for _, k := range []string{"anyOf", "oneOf"} {
+		xs, _ := sc[k].([]any)
+		for _, x := range xs {
+			if v := example(x); v != nil {
+				return v
+			}
+		}
+	}
+	if xs, ok := sc["examples"].([]any); ok && len(xs) > 0 {
+		return xs[0]
+	}
+	return sc["example"]
 }
 
 // merge flattens allOf into one object schema.
@@ -207,16 +406,23 @@ func (g *gen) value(c *genCtx, name string, sc map[string]any) any {
 	}
 	if ref, ok := sc["$ref"].(string); ok {
 		rn := strings.TrimPrefix(ref, "#/components/schemas/")
-		if res := g.bySchema[rn]; res != nil && c.depth < 2 {
+		if res := g.bySchema[rn]; res != nil && c.depth < 3 {
 			full := g.itemAt(res, g.linkID(res, c.r), c.depth+1)
 			if rn == res.schema {
 				return full
 			}
 			return project(full, g.s.props(rn))
 		}
-		return g.value(&genCtx{r: c.r, depth: c.depth + 1, res: c.res, first: c.first, last: c.last}, name, g.s.schema(rn))
+		sub := g.s.schema(rn)
+		if _, obj := sub["properties"]; !obj {
+			return g.value(&genCtx{r: c.r, depth: c.depth + 1, res: c.res, kind: c.kind, first: c.first, last: c.last, loc: c.loc, created: c.created}, name, sub)
+		}
+		return g.value(g.nested(c, rn), name, sub)
 	}
 	if enum, ok := sc["enum"].([]any); ok && len(enum) > 0 {
+		if strings.Contains(strings.ToLower(name), "role") {
+			return pickRole(c.r, enum)
+		}
 		return enum[c.r.IntN(len(enum))]
 	}
 	for _, k := range []string{"anyOf", "oneOf"} {
@@ -234,13 +440,17 @@ func (g *gen) value(c *genCtx, name string, sc map[string]any) any {
 			}
 			opts = append(opts, m)
 		}
-		if len(opts) == 0 || (null && c.r.IntN(5) == 0) {
+		nulls := 5
+		if c.kind == entityCatalog {
+			nulls = 40 // catalogue rows are filled in by staff
+		}
+		if len(opts) == 0 || (null && c.r.IntN(nulls) == 0) {
 			return nil
 		}
 		return g.value(c, name, opts[0])
 	}
 	if _, ok := sc["allOf"]; ok {
-		return g.object(&genCtx{r: c.r, depth: c.depth + 1, res: c.res}, sc)
+		return g.object(g.nested(c, ""), sc)
 	}
 	if strings.HasSuffix(name, "_id") {
 		if res := g.bySingular[strings.TrimSuffix(name, "_id")]; res != nil && res.uuid == (sc["type"] == "string") {
@@ -268,9 +478,9 @@ func (g *gen) value(c *genCtx, name string, sc map[string]any) any {
 		return nil
 	}
 	if _, ok := sc["properties"]; ok || sc["type"] == "object" {
-		return g.object(&genCtx{r: c.r, depth: c.depth + 1, res: c.res}, sc)
+		return g.object(g.nested(c, ""), sc)
 	}
-	return pick(c.r, words)
+	return pick(c.r, labels)
 }
 
 func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
@@ -290,58 +500,86 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case "ipv4":
 		return fmt.Sprintf("10.%d.%d.%d", r.IntN(256), r.IntN(256), 1+r.IntN(254))
 	}
+	if ex, ok := example(sc).(string); ok && vocabField(n) {
+		if xs, ok := sc["examples"].([]any); ok && len(xs) > 1 {
+			if v, ok := pick(r, xs).(string); ok {
+				return v
+			}
+		}
+		return ex
+	}
 	switch {
 	case strings.Contains(n, "email"):
 		return g.email(c)
 	case n == "username" || n == "user_name" || n == "login":
 		f, l := c.person()
-		return strings.ToLower(pick(r, []string{f + l, f + "_" + l, f[:1] + l, f + "." + l})) + digitsMaybe(r)
+		return strings.ToLower(pick(r, []string{f + l, f + "_" + l, f[:1] + l, f + "." + l, f + "_" + l[:1]})) + digitsMaybe(r)
 	case strings.HasSuffix(n, "first_name") || n == "firstname" || n == "given_name":
 		f, _ := c.person()
 		return f
 	case strings.HasSuffix(n, "last_name") || n == "lastname" || n == "family_name" || n == "surname":
 		_, l := c.person()
 		return l
-	case n == "product_name" || ((n == "name" || n == "title") && c.res != nil && c.res == g.search):
-		if !strings.Contains(g.w.slug, "duck") {
-			return pick(r, []string{"Classic", "Standard", "Premium", "Essential", "Signature", "Original"}) + " " + g.w.noun + " " + strings.ToUpper(randStr(r, 4, lowerAlnum))
-		}
-		return pick(r, adjectives) + " " + pick(r, themes) + " " + g.w.noun
-	case strings.Contains(n, "guest_name") || n == "full_name" || n == "author" || n == "customer_name" || n == "name":
+	case n == "product_name" || (n == "name" || n == "title") && c.kind == entityCatalog:
+		return g.productName(r)
+	case strings.Contains(n, "guest_name") || n == "full_name" || n == "display_name" || n == "author" || n == "customer_name" ||
+		n == "name" && (c.kind == entityPerson || c.kind == entityContent || c.kind == entityOrder):
 		f, l := c.person()
 		return f + " " + l
+	case n == "name" || n == "label":
+		return pick(r, labels)
 	case strings.Contains(n, "password"):
 		return bcrypt(r)
 	case strings.HasSuffix(n, "avatar_url"):
-		return "/static/avatars/" + randStr(r, 16, "0123456789abcdef") + ".png"
-	case strings.Contains(n, "image") || strings.HasSuffix(n, "photo"):
+		f, _ := c.person()
+		return "/static/avatars/" + strings.ToLower(f) + ".png"
+	case strings.Contains(n, "image") || strings.HasSuffix(n, "photo") || strings.HasSuffix(n, "photo_url") || strings.HasSuffix(n, "thumbnail_url"):
+		if c.kind == entityCatalog {
+			return g.imagePath(c, sc, slug(g.productName(r)))
+		}
 		return "/static/uploads/" + randStr(r, 16, "0123456789abcdef") + ".jpg"
 	case strings.HasSuffix(n, "url") || strings.HasSuffix(n, "link") || n == "website":
 		return "https://" + g.w.domain + "/" + randStr(r, 8, lowerAlnum)
-	case n == "description" || n == "bio" || n == "content" || n == "body" || n == "comment" || n == "message" || n == "notes" || n == "text":
-		return sentence(r, 8+r.IntN(14))
+	case n == "description" && c.kind == entityCatalog:
+		return g.productDescription(r, g.productName(r))
+	case n == "bio" || n == "about":
+		return g.bio(r)
+	case (n == "body" || n == "content" || n == "text") && c.res != nil && c.res.name == "replies":
+		return fill(pick(r, []string{"Thank you so much for the kind words!", "Sorry to hear that! We've sent you a replacement.", "Thanks for shopping with us, see you soon!",
+			"We're glad the {noun} arrived safely!", "Thanks for the feedback, we've passed it on to the team.", "Agreed, this one is my favourite too!"}), "noun", g.noun())
+	case (n == "content" || n == "body" || n == "comment" || n == "text" || n == "review") && c.kind == entityContent:
+		_, body := g.reviewText(r, 4)
+		return body
+	case n == "description" || n == "content" || n == "body" || n == "comment" || n == "message" || n == "notes" || n == "note" || n == "text" || n == "reason":
+		return note(r)
+	case n == "title" && c.kind == entityContent:
+		title, _ := g.reviewText(r, 4)
+		return title
 	case n == "title" || n == "subject" || n == "headline":
-		return strings.TrimSuffix(sentence(r, 3+r.IntN(4)), ".")
+		return strings.TrimSuffix(note(r), ".")
 	case strings.Contains(n, "color") || strings.Contains(n, "colour"):
 		return pick(r, colors)
 	case strings.Contains(n, "material"):
 		return pick(r, materials)
 	case n == "size":
-		return pick(r, []string{"XS", "S", "M", "L", "XL", "Mini", "Standard", "Jumbo"})
+		return pick(r, sizes)
 	case strings.Contains(n, "phone") || strings.Contains(n, "mobile"):
-		return fmt.Sprintf("+1-%03d-555-%04d", 200+r.IntN(700), r.IntN(10000))
+		return c.locale().phone
 	case strings.HasSuffix(n, "ip_address"):
 		return fmt.Sprintf("%d.%d.%d.%d", 23+r.IntN(180), r.IntN(256), r.IntN(256), 1+r.IntN(254))
 	case strings.Contains(n, "address") || strings.Contains(n, "street"):
-		return fmt.Sprintf("%d %s %s", 1+r.IntN(9900), pick(r, lastNames), pick(r, []string{"Street", "Avenue", "Road", "Lane", "Boulevard", "Drive", "Court"}))
+		return c.locale().street
 	case strings.Contains(n, "city") || strings.Contains(n, "town"):
-		return pick(r, cities)
-	case strings.Contains(n, "zip") || strings.Contains(n, "postal"):
-		return fmt.Sprintf("%05d", 10000+r.IntN(89999))
+		return c.locale().city
+	case strings.Contains(n, "zip") || strings.Contains(n, "postal") || strings.Contains(n, "postcode"):
+		return c.locale().zip
 	case strings.Contains(n, "country"):
-		return pick(r, countries)
-	case n == "state" || n == "region" || n == "province":
-		return pick(r, []string{"CA", "NY", "TX", "WA", "IL", "MA", "FL", "OR", "CO", "GA"})
+		if m, ok := num(sc["maxLength"]); strings.HasSuffix(n, "_code") || ok && m <= 3 {
+			return c.locale().code
+		}
+		return c.locale().country
+	case n == "state" || n == "region" || n == "province" || strings.HasSuffix(n, "_state") && !strings.Contains(n, "status"):
+		return c.locale().state
 	case strings.Contains(n, "status"):
 		return pick(r, []string{"pending", "paid", "processing", "shipped", "delivered", "delivered", "delivered", "cancelled", "refunded"})
 	case n == "tracking_number" || n == "tracking_code":
@@ -349,16 +587,16 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case n == "order_number":
 		return "ORD-" + randStr(r, 8, "0123456789")
 	case n == "payment_method":
-		return pick(r, []string{"card", "paypal", "bank_transfer"})
+		return pick(r, []string{"card", "card", "card", "paypal", "bank_transfer"})
 	case strings.Contains(n, "method"):
-		return pick(r, []string{"standard", "standard", "express", "overnight"})
+		return pick(r, []string{"standard", "standard", "standard", "express", "overnight"})
 	case n == "role" || strings.HasSuffix(n, "_role"):
-		if n == "role" {
-			return pick(r, []string{"user", "user", "user", "user", "admin"})
+		if n == "role" && c.kind == entityPerson {
+			return pickRole(r, []any{"user", "admin"}).(string)
 		}
-		return pick(r, []string{"Verified buyer", "Collector", "Gift shopper", "Long-time customer", "Store regular"})
+		return pick(r, []string{"Verified Buyer", "Collector", "Gift Shopper", "Long-time Customer", "Store Regular", titleWords(g.noun()) + " Lover", titleWords(g.noun()) + " Lover"})
 	case n == "code" || strings.Contains(n, "coupon") || strings.Contains(n, "voucher"):
-		return strings.ToUpper(pick(r, words)) + strconv.Itoa(5*(1+r.IntN(10)))
+		return pick(r, []string{"WELCOME", "SPRING", "SUMMER", "HOLIDAY", "VIP", "BATHTIME", "FRIENDS", "THANKYOU"}) + strconv.Itoa(5*(1+r.IntN(10)))
 	case strings.Contains(n, "token") || strings.Contains(n, "secret") || strings.HasSuffix(n, "hash"):
 		return g.seed.core(g.w.tag, randStr(r, 40, mixedAlnum))
 	case strings.Contains(n, "currency"):
@@ -370,7 +608,21 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case strings.HasSuffix(n, "_at") || strings.HasSuffix(n, "date") || strings.Contains(n, "time") || strings.Contains(n, "delivery"):
 		return pyTime(c.event(name))
 	}
-	return strings.Join([]string{pick(r, words), pick(r, words)}, " ")
+	if ex, ok := example(sc).(string); ok {
+		return ex
+	}
+	return pick(r, labels)
+}
+
+// vocabField reports whether a string field takes its values from a small
+// vocabulary, where a schema example is a better source than ours.
+func vocabField(n string) bool {
+	for _, k := range []string{"color", "colour", "material", "size", "category", "type", "status", "role", "currency", "country", "brand", "unit", "kind", "method"} {
+		if strings.Contains(n, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *gen) email(c *genCtx) string {
@@ -393,7 +645,7 @@ func (g *gen) integer(c *genCtx, name string, sc map[string]any) int64 {
 	lo, hi := int64(0), int64(999)
 	switch {
 	case strings.Contains(n, "stock") || strings.Contains(n, "inventory"):
-		lo, hi = 0, 480
+		lo, hi = 0, 150
 	case strings.Contains(n, "quantity") || n == "qty":
 		lo, hi = 1, 4
 	case strings.Contains(n, "rating") || strings.Contains(n, "stars"):
@@ -420,7 +672,7 @@ func (g *gen) number(c *genCtx, name string) pyFloat {
 	n := strings.ToLower(name)
 	switch {
 	case strings.Contains(n, "price") || strings.Contains(n, "total") || strings.Contains(n, "amount"):
-		return pyFloat(float64(4+r.IntN(80)) + pick(r, []float64{0.99, 0.99, 0.49, 0.95, 0}))
+		return pyFloat(float64(6+r.IntN(25)) + pick(r, []float64{0.99, 0.99, 0.99, 0.49, 0.95}))
 	case strings.Contains(n, "cost") || strings.Contains(n, "fee"):
 		return pyFloat(pick(r, []float64{0, 5.99, 5.99, 9.99, 14.99, 24.99}))
 	case strings.Contains(n, "credit") || strings.Contains(n, "balance"):
@@ -509,26 +761,3 @@ func clampLen(s string, sc map[string]any) string {
 	}
 	return s
 }
-
-func sentence(r *rand.Rand, n int) string {
-	ws := make([]string, n)
-	for i := range ws {
-		ws[i] = pick(r, words)
-	}
-	s := strings.Join(ws, " ") + "."
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-var words = []string{"quality", "great", "gift", "fast", "shipping", "love", "perfect", "value", "collection", "classic", "favorite", "really", "cute", "price", "order", "arrived", "soft", "bright", "kids", "desk", "office", "happy", "recommend", "friend", "birthday", "useful", "works", "durable", "packaging", "color", "size", "small", "large", "little", "detail", "paint", "smile", "fun", "nice", "every", "day", "again", "second", "store", "service", "support", "box", "limited", "edition", "rare"}
-
-var adjectives = []string{"Classic", "Deluxe", "Vintage", "Premium", "Limited Edition", "Glow-in-the-Dark", "Squeaky", "Floating", "Collector's", "Mini", "Jumbo", "Handmade", "Retro", "Golden"}
-
-var themes = []string{"Pirate", "Astronaut", "Ninja", "Viking", "Disco", "Wizard", "Royal", "Zombie", "Surfer", "Chef", "Doctor", "Firefighter", "Unicorn", "Robot", "Halloween", "Holiday", "Rainbow", "Neon", "Detective", "Rockstar", "Samurai", "Mermaid"}
-
-var colors = []string{"yellow", "yellow", "red", "blue", "green", "pink", "purple", "orange", "black", "white", "gold", "silver", "rainbow"}
-
-var materials = []string{"rubber", "rubber", "vinyl", "silicone", "plastic", "wood", "plush", "ceramic", "resin"}
-
-var cities = []string{"Austin", "Seattle", "Portland", "Denver", "Boston", "Chicago", "San Diego", "Brooklyn", "Atlanta", "Phoenix", "Minneapolis", "Nashville", "Toronto", "London", "Paris", "Berlin", "Lyon", "Amsterdam"}
-
-var countries = []string{"United States", "United States", "United States", "Canada", "United Kingdom", "France", "Germany", "Netherlands", "Australia"}

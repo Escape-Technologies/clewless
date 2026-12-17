@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -21,31 +22,43 @@ const (
 	noSpecOperations = 40 // assumed real operations when the upstream publishes no spec
 )
 
-// subVocab is the sub-resource vocabulary: whether it fits user-like parents,
-// other parents, and its fields as name:type, where type is a JSON schema
-// type, a string format, or an enum written a|b|c.
+// subVocab is the sub-resource vocabulary: the path segment, the singular
+// used in parameter and schema names, the kinds of parent it belongs under,
+// and its fields as name:type, where type is a JSON schema type, a string
+// format, or an enum written a|b|c. A parent only gets children that make
+// sense for what it is: an order has shipments, never variants.
 var subVocab = []struct {
-	name       string
-	user, item bool
-	fields     string
+	name, singular string
+	parents        []entity
+	fields         string
 }{
-	{"reviews", false, true, "rating:integer,title:string,comment:string,is_verified:boolean"},
-	{"variants", false, true, "sku:string,color:string,size:string,price:number,stock:integer"},
-	{"inventory", false, true, "warehouse:main|east|west|returns,stock:integer,reserved_count:integer,updated_at:date-time"},
-	{"history", true, true, "action:created|updated|deleted|restored,actor_email:string,changes:object"},
-	{"attachments", true, true, "label:string,content_type:application/pdf|image/png|image/jpeg|text/csv,size_bytes:integer,file_url:uri"},
-	{"notes", true, true, "author:string,body:string,is_internal:boolean"},
-	{"tags", true, true, "label:string,color:string"},
-	{"events", true, true, "type:created|updated|viewed|exported|login,source:web|ios|android|api,ip_address:string"},
-	{"permissions", true, false, "scope:read|write|admin|billing|export,granted_by_email:string,expires_at:date-time"},
-	{"audit", true, true, "action:create|update|delete|login|export,actor_email:string,ip_address:string"},
-	{"comments", false, true, "author:string,body:string"},
-	{"shipments", false, true, "carrier:UPS|FedEx|USPS|DHL,tracking_number:string,status:string,shipped_at:date-time"},
-	{"refunds", false, true, "amount:number,reason:string,status:string,processed_by_email:string"},
-	{"invoices", true, true, "amount:number,currency:string,status:string,pdf_url:uri"},
-	{"sessions", true, false, "ip_address:string,device:web|ios|android|api,last_seen_at:date-time,expires_at:date-time"},
-	{"tokens", true, false, "label:string,scope:read|write|admin,token_hash:string,last_used_at:date-time"},
-	{"addresses", true, false, "street:string,city:string,zip:string,country:string"},
+	{"items", "item", []entity{entityOrder}, "product_id:integer,sku:string,quantity:integer,unit_price:number"},
+	{"shipments", "shipment", []entity{entityOrder}, "carrier:UPS|FedEx|USPS|DHL,tracking_number:string,status:label_created|in_transit|out_for_delivery|delivered,shipped_at:date-time"},
+	{"refunds", "refund", []entity{entityOrder}, "amount:number,reason:damaged|wrong_item|not_as_described|late_delivery|changed_mind,status:pending|approved|rejected|processed,processed_by_email:string"},
+	{"payments", "payment", []entity{entityOrder}, "amount:number,method:card|paypal|apple_pay|bank_transfer,status:succeeded|pending|failed|refunded,provider_ref:string"},
+	{"invoices", "invoice", []entity{entityOrder, entityPerson}, "amount:number,currency:string,status:draft|open|paid|void,pdf_url:uri"},
+	{"notes", "note", []entity{entityOrder, entityPerson, entityGeneric}, "author:string,body:string,is_internal:boolean"},
+	{"history", "history", []entity{entityOrder, entityCatalog, entityContent, entityGeneric}, "action:created|updated|deleted|restored,actor_email:string,changes:object"},
+	{"events", "event", []entity{entityOrder, entityPerson, entityGeneric}, "type:created|updated|viewed|exported|login,source:web|ios|android|api,ip_address:string"},
+	{"variants", "variant", []entity{entityCatalog}, "sku:string,color:string,size:string,price:number,stock:integer"},
+	{"reviews", "review", []entity{entityCatalog}, "rating:integer,title:string,comment:string,is_verified:boolean"},
+	{"inventory", "inventory", []entity{entityCatalog}, "warehouse:main|east|west|returns,stock:integer,reserved_count:integer,updated_at:date-time"},
+	{"images", "image", []entity{entityCatalog}, "image_url:string,alt_text:string,position:integer,is_primary:boolean"},
+	{"tags", "tag", []entity{entityCatalog, entityGeneric}, "label:string,color:string"},
+	{"questions", "question", []entity{entityCatalog}, "question:string,answer:string,is_answered:boolean,asked_by_email:string"},
+	{"price-history", "price_change", []entity{entityCatalog}, "price:number,previous_price:number,reason:promotion|cost_update|correction,changed_by_email:string"},
+	{"addresses", "address", []entity{entityPerson}, "street:string,city:string,state:string,zip:string,country:string,phone:string,is_default:boolean"},
+	{"sessions", "session", []entity{entityPerson}, "ip_address:string,device:web|ios|android|api,last_seen_at:date-time,expires_at:date-time"},
+	{"api-keys", "api_key", []entity{entityPerson}, "label:string,scope:read|write|admin,token_hash:string,last_used_at:date-time"},
+	{"permissions", "permission", []entity{entityPerson}, "scope:read|write|admin|billing|export,granted_by_email:string,expires_at:date-time"},
+	{"payment-methods", "payment_method", []entity{entityPerson}, "brand:Visa|Mastercard|American Express|Discover,last4:string,exp_month:integer,exp_year:integer,is_default:boolean"},
+	{"notifications", "notification", []entity{entityPerson}, "channel:email|sms|push,type:order_shipped|order_delivered|price_drop|newsletter,read_at:date-time"},
+	{"wishlist", "wishlist_item", []entity{entityPerson}, "product_id:integer,note:string,added_at:date-time"},
+	{"audit", "audit_entry", []entity{entityPerson, entityGeneric}, "action:create|update|delete|login|export,actor_email:string,ip_address:string"},
+	{"replies", "reply", []entity{entityContent}, "author:string,body:string,is_staff:boolean"},
+	{"votes", "vote", []entity{entityContent}, "user_email:string,is_helpful:boolean"},
+	{"flags", "flag", []entity{entityContent}, "reason:spam|offensive|off_topic|other,status:open|resolved|dismissed,reporter_email:string"},
+	{"attachments", "attachment", []entity{entityContent, entityOrder, entityGeneric}, "label:string,content_type:application/pdf|image/png|image/jpeg|text/csv,size_bytes:integer,file_url:uri"},
 }
 
 // namespaces are the extra API prefixes the resource set is repeated under,
@@ -110,8 +123,8 @@ func (d *Decoys) scale(base []*route) []*route {
 	fields, writes := map[*resource]string{}, map[*resource]bool{}
 	for _, v := range vocab {
 		for _, p := range parents {
-			if p.userLike && v.user || !p.userLike && v.item {
-				s := &resource{name: v.name, singular: singular(v.name), param: singular(v.name) + "_id", size: 500 + r.IntN(5000), parent: p}
+			if slices.Contains(v.parents, p.kind) {
+				s := &resource{name: v.name, singular: v.singular, param: v.singular + "_id", size: p.size * maxChildren, parent: p}
 				subs, fields[s], writes[s] = append(subs, s), v.fields, r.IntN(2) == 0
 			}
 		}
@@ -132,6 +145,7 @@ func (d *Decoys) scale(base []*route) []*route {
 			}
 			if s.schema == "" { // lazily, so unused schemas stay out of the served document
 				s.schema = d.subSchema(s, fields[s])
+				s.kind = d.spec.kindOf(s.schema, s.name)
 			}
 			add(d.mirror(ns, s)...)
 			if writes[s] {
@@ -155,7 +169,8 @@ func (d *Decoys) scale(base []*route) []*route {
 // one synthesized from the vocabulary fields.
 func (d *Decoys) subSchema(s *resource, fields string) string {
 	t := strings.ReplaceAll(titleWords(s.singular), " ", "")
-	for _, n := range []string{t, t + "Response", t + "Out", t + "Public"} {
+	pt := strings.ReplaceAll(titleWords(s.parent.singular), " ", "")
+	for _, n := range []string{pt + t, pt + t + "Response", t, t + "Response", t + "Out", t + "Public"} {
 		if _, ok := d.spec.schemas[n]; ok && d.spec.hasID(n) {
 			return n
 		}
@@ -182,28 +197,82 @@ func (d *Decoys) subSchema(s *resource, fields string) string {
 		props[name] = sc
 		req = append(req, name)
 	}
-	return d.addSchema(strings.ReplaceAll(titleWords(s.parent.singular), " ", "")+t, obj(req, props))
+	name := d.addSchema(pt+t, obj(req, props))
+	d.spec.setOrder(name, append(append([]string{"id", s.parent.singular + "_id"}, fieldNames(fields)...), "created_at"))
+	return name
+}
+
+func fieldNames(fields string) []string {
+	var out []string
+	for _, f := range strings.Split(fields, ",") {
+		name, _, _ := strings.Cut(f, ":")
+		out = append(out, name)
+	}
+	return out
+}
+
+// window is the part of a resource's table a listing covers: all of it for a
+// top-level resource, a parent's few children for a sub-resource.
+type window struct {
+	off, n   int
+	embedded []any // the children the parent object itself embeds, when it does
+}
+
+// maxChildren bounds how many children one parent has.
+const maxChildren = 9
+
+func (w window) has(g *gen, res *resource, id any) bool {
+	if res.parent == nil {
+		return true
+	}
+	for i := 0; i < w.n; i++ {
+		if idString(g.idAt(res, w.off+i)) == idString(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // owner validates the parent id in a sub-resource path. It returns that id
-// and the row offset the parent's children start at, so that each parent
-// lists its own children. ok is false once an error has been written; routes
-// of top-level resources always pass.
-func (d *Decoys) owner(w http.ResponseWriter, res *resource, p map[string]string) (any, int, bool) {
+// and the rows of the parent's own children. ok is false once an error has
+// been written; routes of top-level resources always pass.
+func (d *Decoys) owner(w http.ResponseWriter, res *resource, p map[string]string) (any, window, bool) {
 	if res.parent == nil {
-		return nil, 0, true
+		return nil, window{n: res.size}, true
 	}
 	id, e, ok := d.gen.parseID(res.parent, p[res.parent.param])
 	if e != nil {
 		invalid(w, *e)
-		return nil, 0, false
+		return nil, window{}, false
 	}
 	if !ok {
-		detail(w, http.StatusNotFound, titleWords(res.parent.singular)+" not found")
-		return nil, 0, false
+		detail(w, http.StatusNotFound, humanName(res.parent.singular)+" not found")
+		return nil, window{}, false
+	}
+	// Each parent owns its own block of the child table, so no child is
+	// listed under two parents.
+	// A parent that embeds these children (an order's items) lists exactly
+	// those, so /orders/5/items agrees with /orders/5.
+	if arr, ok := d.gen.item(res.parent, id)[res.name].([]any); ok && embeds(d.spec, res) {
+		return id, window{n: len(arr), embedded: arr}, true
 	}
 	h := d.seed.sum("owner", res.parent.name, res.name, idString(id))
-	return id, int(binary.LittleEndian.Uint32(h[:4]) % uint32(res.size)), true
+	idx := int(binary.LittleEndian.Uint32(h[:4]) % uint32(res.parent.size))
+	if n, ok := id.(int64); ok {
+		idx = d.gen.rowIndex(res.parent, n)
+	}
+	return id, window{off: idx * maxChildren, n: int(h[4]) % maxChildren}, true
+}
+
+// embeds reports whether the parent's item schema has the children as an
+// array of the sub-resource's own schema.
+func embeds(s *spec, res *resource) bool {
+	ps, _ := s.props(res.parent.schema)[res.name].(map[string]any)
+	if ps == nil {
+		return false
+	}
+	items, _ := nonNull(ps)["items"].(map[string]any)
+	return refName(items) == res.schema
 }
 
 // own points a sub-resource item at the parent from the path, when its schema
