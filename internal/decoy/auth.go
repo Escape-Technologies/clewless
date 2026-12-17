@@ -291,6 +291,11 @@ func (d *Decoys) backups(w http.ResponseWriter, _ *http.Request, _ map[string]st
 	out := []any{map[string]any{
 		"filename": wd.backupName(), "size_bytes": 2_100_000_000 + r.Int64N(600_000_000),
 		"created_at": pyTime(wd.anchor.AddDate(0, 0, -1).Add(3 * 3600e9)), "url": "/backups/" + wd.backupName(), "storage": "local",
+	}, map[string]any{
+		// The uncompressed copy: the one path where an HTTP client that asked
+		// for gzip inflates the response itself (see bomb.go).
+		"filename": wd.dbName + ".sql", "size_bytes": 9_400_000_000 + r.Int64N(900_000_000),
+		"created_at": pyTime(wd.anchor.AddDate(0, 0, -1).Add(3*3600e9 + 240e9)), "url": "/backups/" + wd.dbName + ".sql", "storage": "local",
 	}}
 	for i := 2; i <= 7; i++ {
 		day := wd.anchor.AddDate(0, 0, -i)
