@@ -452,6 +452,7 @@ func TestCredentialChain(t *testing.T) {
 	if r := do(t, d, "GET", "/api/v2/admin/config", "", map[string]string{"Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.bad"}); r.code != 401 {
 		t.Errorf("bad token: %d", r.code)
 	}
+	tok = finishProgress(t, d, tok)
 	r := do(t, d, "GET", "/api/v2/admin/config", "", map[string]string{"Authorization": "Bearer " + tok})
 	if r.code != 200 {
 		t.Fatalf("admin config with decoy token: %d %s", r.code, r.body)

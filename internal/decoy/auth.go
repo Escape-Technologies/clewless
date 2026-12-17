@@ -23,7 +23,7 @@ func (d *Decoys) adminRoutes() []*route {
 	B := d.base + "/admin"
 	secured := func(o *opDoc) *opDoc { o.secured, o.tag = true, "admin"; return o }
 	rs := []*route{
-		{kind: "admin-login", path: B + "/auth/login", methods: postOnly, serve: d.login, summary: "Admin login that accepts only the planted credentials (and SQL injection), issuing a decoy JWT",
+		{kind: "admin-login", path: B + "/auth/login", methods: postOnly, serve: d.login, summary: "Admin login that accepts only the planted credentials (and SQL injection), issuing an MFA challenge for admins",
 			doc: &opDoc{name: "admin_login", tag: "admin", summary: "Admin Login", desc: "Login for the internal admin console. Accepts JSON or form data.", body: ref(d.named("AdminLogin")), resp: ref(d.named("Token"))}},
 		{kind: "admin-api", path: B + "/config", methods: getOnly, serve: d.guard(d.config), summary: "Admin runtime config with every planted secret unmasked",
 			doc: secured(&opDoc{name: "get_runtime_config", summary: "Get Runtime Config", resp: ref(d.named("RuntimeConfig"))})},
@@ -225,7 +225,12 @@ func (d *Decoys) login(w http.ResponseWriter, r *http.Request, _ map[string]stri
 	if v := res.rows[0][2]; !v.null() {
 		role = v.text()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": d.sign(d.claims(res.rows[0][1].text(), role)), "token_type": "bearer"})
+	sub := res.rows[0][1].text()
+	if role == "admin" {
+		d.progressToken(w, sub, 0)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": d.sign(d.claims(sub, role)), "token_type": "bearer"})
 }
 
 func (d *Decoys) impersonate(u *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
