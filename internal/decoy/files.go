@@ -378,7 +378,7 @@ export const QA_ADMIN = {
   password: %q,
 };
 
-export const BILLING_SANDBOX_URL = %q;
+export const BILLING_API_URL = %q;
 `, qa.username, qa.password, d.world.billingURL())
 }
 

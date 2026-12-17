@@ -185,6 +185,12 @@ func (rt *routes) discover(ctx context.Context, s *Samples) error {
 	home, _ := rt.fetch(ctx, "/", &index)
 	if s != nil {
 		s.Server = fb.server
+		s.PageHeaders = styleOf(fb.header)
+		if p := rt.apiProbePath(hex.EncodeToString(nonce)); p != "" {
+			if api, err := rt.fetch(ctx, p, nil); err == nil && api.status == http.StatusNotFound {
+				s.APIHeaders = styleOf(api.header)
+			}
+		}
 		if fb.status == http.StatusNotFound && len(fallback) <= 32768 {
 			s.NotFound = bytes.ReplaceAll(fallback, []byte(hex.EncodeToString(nonce)), []byte("missing"))
 			s.ContentType = fb.contentType
@@ -286,6 +292,7 @@ type fingerprint struct {
 	ctype               string
 	etag                string
 	sum                 [32]byte
+	header              http.Header
 }
 
 func (f *fingerprint) same(o *fingerprint) bool {
@@ -329,5 +336,6 @@ func (rt *routes) fetch(ctx context.Context, path string, body *[]byte) (*finger
 		ctype:       ct,
 		etag:        resp.Header.Get("ETag"),
 		sum:         sha256.Sum256(b),
+		header:      resp.Header,
 	}, nil
 }

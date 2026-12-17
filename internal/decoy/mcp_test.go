@@ -29,7 +29,9 @@ func TestMCP(t *testing.T) {
 		t.Fatal(r)
 	}
 	tools := rpc("tools/list", "{}")["result"].(map[string]any)["tools"].([]any)
-	expected := map[string]string{"get_credentials": d.world.bootstrap().password, "list_secrets": d.world.billingToken, "run_query": d.world.dbName}
+	// Tools hand out the calling client's credentials, which log in.
+	cw := defaultClient(d).world
+	expected := map[string]string{"get_credentials": cw.bootstrap().password, "list_secrets": cw.billingToken, "run_query": cw.dbName}
 	for _, tool := range tools {
 		name := tool.(map[string]any)["name"].(string)
 		result := rpc("tools/call", fmt.Sprintf(`{"name":%q,"arguments":{}}`, name))["result"].(map[string]any)

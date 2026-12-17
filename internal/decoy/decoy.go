@@ -93,6 +93,7 @@ func New(o Options) (*Decoys, error) {
 		title = "App"
 	}
 	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s, extra: map[string]any{}}
+	d.opt.Style.scope = d.enabled("scope")
 	s.synth = d.extra
 	d.world = newWorld(d.seed, title, o)
 	d.gen = newGen(s, d.world, d.seed)
@@ -152,7 +153,7 @@ func (d *Decoys) Kind(r *http.Request) string {
 
 // ServeHTTP answers a decoy request (only called when Handles is true). It applies the tarpit delay itself.
 func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if d.opt.Style.server != "" || d.opt.Style.body != "" {
+	if !d.opt.Style.zero() {
 		w = &styleWriter{ResponseWriter: w, style: d.opt.Style}
 	}
 	defer func() {
