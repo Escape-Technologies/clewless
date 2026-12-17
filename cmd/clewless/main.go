@@ -52,6 +52,9 @@ func run() error {
 		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
 		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
 		mazePrefix   = flag.String("maze-prefix", "/partners", "path prefix the maze app serves (its MAZE_PREFIX)")
+		dbVersion    = flag.String("db-version", "16.14", "PostgreSQL release the fake backend reports (version(), docker-compose, dumps)")
+		dbUser       = flag.String("db-user", "", "database role of the fake backend (default: the app slug plus \"_app\")")
+		pyVersion    = flag.String("python-version", "3.11.9", "Python release the fake backend reports")
 	)
 	// Keep the environment key out of flag defaults printed by -help.
 	bypassKey := os.Getenv("CLEWLESS_BYPASS_KEY")
@@ -110,7 +113,8 @@ func run() error {
 		}
 	}
 	style := decoy.LearnStyle(samples.Server, samples.AssetDir, samples.ContentType, samples.NotFound).WithHeaders(samples.PageHeaders, samples.APIHeaders)
-	d, err := decoy.New(decoy.Options{Style: style, Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: enabled, Name: samples.Title, APIPrefix: samples.APIPrefix})
+	d, err := decoy.New(decoy.Options{Style: style, Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: enabled, Name: samples.Title, APIPrefix: samples.APIPrefix,
+		DBVersion: *dbVersion, DBUser: *dbUser, PythonVersion: *pyVersion})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}
