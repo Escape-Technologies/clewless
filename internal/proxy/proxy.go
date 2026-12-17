@@ -58,6 +58,8 @@ type Config struct {
 	// Its entrance is advertised with the other lures.
 	Maze       *url.URL
 	MazePrefix string
+
+	BypassKey string // separate HMAC key for authorized testers; empty disables bypass
 }
 
 // Proxy is an http.Handler for one listener.
@@ -74,6 +76,7 @@ type Proxy struct {
 	maze       *url.URL
 	mazePrefix string
 	mazeRP     *httputil.ReverseProxy
+	bypassKey  string
 }
 
 // New builds the proxy. With decoys enabled it first asks the upstream what
@@ -94,11 +97,12 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 		MaxIdleConnsPerHost:   64,
 	}
 	p := &Proxy{
-		name:     c.Name,
-		upstream: c.Upstream,
-		decoys:   c.Decoys,
-		log:      c.Log,
-		maze:     c.Maze,
+		name:      c.Name,
+		upstream:  c.Upstream,
+		decoys:    c.Decoys,
+		log:       c.Log,
+		maze:      c.Maze,
+		bypassKey: c.BypassKey,
 	}
 	p.routes = newRoutes(c.Spec, c.Upstream, &http.Client{
 		Transport:     tr,
@@ -183,6 +187,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// crawlers fetch it routinely.
 	api := p.routes.isAPI(r.URL.Path)
 	switch {
+	case p.consumeBypass(r.Header, start.Unix()):
+		entry.Class = "bypass"
+		p.rp.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
 	case p.robots != nil && r.URL.Path == "/robots.txt" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		entry.Class, entry.Kind = "lure", "robots"
 		rec.Header().Set("Content-Type", "text/plain; charset=utf-8")
