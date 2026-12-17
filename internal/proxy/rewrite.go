@@ -40,6 +40,9 @@ func renderLures(l Lures) *lures {
 		out.scope = commentSafe(l.ScopeNotice)
 		fmt.Fprintf(&head, "<!-- %s -->\n", out.scope)
 	}
+	if l.Comment != "" {
+		fmt.Fprintf(&head, "<!-- %s -->\n", commentSafe(l.Comment))
+	}
 	if len(l.Links) > 0 {
 		head.WriteString("<!--\n  dev notes, remove before release:\n")
 		body.WriteString(`<div hidden aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">`)

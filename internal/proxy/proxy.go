@@ -34,6 +34,7 @@ type Decoys interface {
 // Lures are the decoy advertisements injected into upstream documents.
 type Lures struct {
 	ScopeNotice    string         // opt-in engagement notice, empty by default
+	Comment        string         // plain HTML comment without a corresponding link
 	RobotsDisallow []string       // appended as Disallow lines to robots.txt
 	Links          []Link         // listed in an HTML comment and as hidden links
 	Script         string         // path added as a deferred <script> tag

@@ -277,6 +277,7 @@ func (d decoys) Lures() proxy.Lures {
 	}
 	return proxy.Lures{
 		ScopeNotice:    d.ScopeNotice(),
+		Comment:        l.Comment,
 		RobotsDisallow: l.RobotsDisallow,
 		Links:          links,
 		Script:         l.Script,

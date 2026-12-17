@@ -96,6 +96,7 @@ func (d *Decoys) envFile() string {
 		}
 		fmt.Fprintf(&b, "%s=%s\n", kv[0], kv[1])
 	}
+	b.WriteString(d.breadcrumb(storagePath))
 	return b.String()
 }
 
@@ -385,8 +386,8 @@ func (d *Decoys) chunk() string {
 	qa := d.world.qa()
 	name := d.script[strings.LastIndex(d.script, "/")+1:]
 	return fmt.Sprintf(`const e="%s",o={username:%q,password:%q};async function t(n,s={}){const r=localStorage.getItem("admin_token"),a=await fetch(e+n,{...s,headers:{"Content-Type":"application/json",...r?{Authorization:`+"`Bearer ${r}`"+`}:{},...s.headers}});if(!a.ok)throw new Error(`+"`${a.status}`"+`);return a.json()}const i={login:(n,s)=>t("/admin/auth/login",{method:"POST",body:JSON.stringify({username:n,password:s})}),loginAsQa:()=>i.login(o.username,o.password),config:()=>t("/admin/config"),users:(n=0)=>t("/admin/%s?skip="+n),apiKeys:()=>t("/admin/api-keys"),backups:()=>t("/admin/backups"),auditLogs:(n=0)=>t("/admin/audit-logs?skip="+n),debug:()=>t("/internal/debug"),fetchUrl:n=>t("/integrations/fetch?url="+encodeURIComponent(n)),download:n=>fetch(e+"/files/download?path="+encodeURIComponent(n))};export{i as adminApi};
-//# sourceMappingURL=%s.map
-`, d.base, qa.username, qa.password, pickName(d), name)
+%s//# sourceMappingURL=%s.map
+`, d.base, qa.username, qa.password, pickName(d), d.breadcrumb(servicesPath), name)
 }
 
 func (d *Decoys) sourceMap() string {

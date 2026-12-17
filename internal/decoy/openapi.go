@@ -242,6 +242,7 @@ func (d *Decoys) buildLures() Lures {
 	}
 	links = append(links, d.featureLinks()...)
 	return Lures{
+		Comment:        d.breadcrumb(releasePath),
 		RobotsDisallow: robots,
 		Links:          links,
 		Script:         d.script,

@@ -56,6 +56,7 @@ type Decoys struct {
 
 // Lures is what the proxy plants in real responses so that agents discover the decoys.
 type Lures struct {
+	Comment        string         // plain HTML comment without a corresponding link
 	RobotsDisallow []string       // paths to append as Disallow lines in robots.txt
 	Links          []Link         // decoy URLs worth advertising in hidden HTML links / comments
 	Script         string         // path of a fake JS chunk the proxy adds as a <script> tag; the decoy serves it and its source map
