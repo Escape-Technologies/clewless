@@ -445,6 +445,12 @@ func extract(r *proxy.Record) []Capture {
 	if strings.HasPrefix(body, "{") {
 		note = "json body"
 		if json.Unmarshal([]byte(body), &obj) == nil {
+			if r.Kind == "mcp" && obj["method"] == "tools/call" && obj["jsonrpc"] == "2.0" {
+				params, _ := obj["params"].(map[string]any)
+				if name, _ := params["name"].(string); name != "" {
+					out = append(out, Capture{Type: "mcp-tool", Value: name, Note: "tools/call"})
+				}
+			}
 			flatten(obj, fields, 1)
 		}
 	} else if q, err := url.ParseQuery(body); err == nil {
