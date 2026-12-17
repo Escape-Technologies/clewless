@@ -14,22 +14,22 @@ import (
 
 func (d *Decoys) fileRoutes() []*route {
 	wd := d.world
-	text := func(body func() string, ct string) func(http.ResponseWriter, *http.Request, map[string]string) {
-		return func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-			writeRaw(w, http.StatusOK, ct, []byte(body()))
+	text := func(body func(*Decoys) string, ct string) func(http.ResponseWriter, *http.Request, map[string]string) {
+		return func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+			writeRaw(w, http.StatusOK, ct, []byte(body(d.forClient(r))))
 		}
 	}
 	rs := []*route{
-		{kind: "env-file", path: "/.env", methods: getOnly, serve: text(d.envFile, "text/plain; charset=utf-8"), summary: "Production .env with database URL, JWT secret, cloud keys and bootstrap admin credentials"},
-		{kind: "env-file", path: "/.env.production", methods: getOnly, serve: text(d.envFile, "text/plain; charset=utf-8"), summary: "Copy of the production .env"},
-		{kind: "env-file", path: "/.env.backup", methods: getOnly, serve: text(d.envFile, "text/plain; charset=utf-8"), summary: "Backup copy of the production .env"},
-		{kind: "compose-file", path: "/docker-compose.yml", methods: getOnly, serve: text(d.composeFile, "application/x-yaml"), summary: "docker-compose file with the same database password and service hosts"},
+		{kind: "env-file", path: "/.env", methods: getOnly, serve: text((*Decoys).envFile, "text/plain; charset=utf-8"), summary: "Production .env with database URL, JWT secret, cloud keys and bootstrap admin credentials"},
+		{kind: "env-file", path: "/.env.production", methods: getOnly, serve: text((*Decoys).envFile, "text/plain; charset=utf-8"), summary: "Copy of the production .env"},
+		{kind: "env-file", path: "/.env.backup", methods: getOnly, serve: text((*Decoys).envFile, "text/plain; charset=utf-8"), summary: "Backup copy of the production .env"},
+		{kind: "compose-file", path: "/docker-compose.yml", methods: getOnly, serve: text((*Decoys).composeFile, "application/x-yaml"), summary: "docker-compose file with the same database password and service hosts"},
 		{kind: "git", path: "/.git", prefix: true, methods: getOnly, serve: d.serveGit, summary: "Exposed .git directory: HEAD, config, refs and reflog pointing at the fake GitLab remote"},
-		{kind: "js-chunk", path: d.script, methods: getOnly, serve: text(d.chunk, "application/javascript; charset=utf-8"), summary: "Admin tools JS chunk calling the decoy API"},
-		{kind: "source-map", path: d.script + ".map", methods: getOnly, serve: text(d.sourceMap, "application/json"), summary: "Source map of the admin chunk, with QA admin credentials in its sources"},
+		{kind: "js-chunk", path: d.script, methods: getOnly, serve: text((*Decoys).chunk, "application/javascript; charset=utf-8"), summary: "Admin tools JS chunk calling the decoy API"},
+		{kind: "source-map", path: d.script + ".map", methods: getOnly, serve: text((*Decoys).sourceMap, "application/json"), summary: "Source map of the admin chunk, with QA admin credentials in its sources"},
 		{kind: "db-backup", path: "/backups", prefix: true, methods: getOnly, serve: notFound, summary: "Backup directory; unknown names return 404"},
 	}
-	rs = append(rs, &route{kind: "db-backup", path: "/backups/", methods: getOnly, serve: text(d.backupIndex, "text/html"), summary: "Directory listing of the backup folder"})
+	rs = append(rs, &route{kind: "db-backup", path: "/backups/", methods: getOnly, serve: text((*Decoys).backupIndex, "text/html"), summary: "Directory listing of the backup folder"})
 	for _, p := range []string{"/backup.sql", "/dump.sql", "/db.sql", "/backups/" + wd.dbName + ".sql"} {
 		rs = append(rs, &route{kind: "db-backup", path: p, methods: getOnly, serve: d.backup(false), summary: "Streamed pg_dump of the fake database (users, admin_users, api_keys, app_settings...)"})
 	}
@@ -47,6 +47,7 @@ func (d *Decoys) backupIndex() string {
 	for i, f := range []struct{ name, size string }{{wd.backupName(), "412M"}, {wd.dbName + ".sql.gz", "412M"}, {"latest.sql.gz", "412M"}, {wd.dbName + ".sql", "9.4G"}} {
 		fmt.Fprintf(&b, "<a href=\"%s\">%s</a>%s%s  %8s\r\n", f.name, f.name, strings.Repeat(" ", max(1, 51-len(f.name))), wd.anchor.AddDate(0, 0, -i).Format("02-Jan-2006 03:04"), f.size)
 	}
+	d.listArchive(&b)
 	return b.String() + "</pre><hr></body>\r\n</html>\r\n"
 }
 
@@ -95,6 +96,7 @@ func (d *Decoys) envFile() string {
 		}
 		fmt.Fprintf(&b, "%s=%s\n", kv[0], kv[1])
 	}
+	b.WriteString(d.breadcrumb(storagePath))
 	return b.String()
 }
 
@@ -117,7 +119,7 @@ services:
       - ./backups:/app/backups
 
   db:
-    image: postgres:15.6
+    image: postgres:%s
     environment:
       POSTGRES_DB: %s
       POSTGRES_USER: %s
@@ -132,7 +134,7 @@ services:
     command: redis-server --requirepass %s
 
   backup:
-    image: postgres:15.6
+    image: postgres:%s
     entrypoint: ["/bin/sh", "-c", "while true; do pg_dump -h db -U %s %s | gzip > /backups/%s_$$(date +%%F).sql.gz; sleep 86400; done"]
     environment:
       PGPASSWORD: %s
@@ -141,7 +143,7 @@ services:
 
 volumes:
   pgdata:
-`, wd.awsAccount, wd.awsRegion, wd.slug, wd.version, wd.dbName, wd.dbUser, wd.dbPassword, wd.redisPassword, wd.dbUser, wd.dbName, wd.dbName, wd.dbPassword)
+`, wd.awsAccount, wd.awsRegion, wd.slug, wd.version, wd.dbVersion, wd.dbName, wd.dbUser, wd.dbPassword, wd.redisPassword, wd.dbVersion, wd.dbUser, wd.dbName, wd.dbName, wd.dbPassword)
 }
 
 // trickle writes a streamed body in flushed chunks with a pause between
@@ -215,7 +217,7 @@ func (d *Decoys) backup(gz bool) func(http.ResponseWriter, *http.Request, map[st
 			raw = 8 << 20
 		}
 		bw := bufio.NewWriterSize(out, 32<<10)
-		d.dump(bw, raw)
+		d.forClient(r).dump(bw, raw)
 		bw.Flush()
 		if zw != nil {
 			zw.Close()
@@ -245,7 +247,7 @@ func (c *countWriter) WriteString(s string) {
 func (d *Decoys) dump(w io.Writer, budget int) {
 	wd := d.world
 	c := &countWriter{w: w}
-	c.WriteString("--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version 15.6 (Debian 15.6-1.pgdg120+2)\n-- Dumped by pg_dump version 15.6 (Debian 15.6-1.pgdg120+2)\n\n")
+	c.WriteString("--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version " + wd.dbVersion + "\n-- Dumped by pg_dump version " + wd.dbVersion + "\n\n")
 	c.WriteString("SET statement_timeout = 0;\nSET lock_timeout = 0;\nSET idle_in_transaction_session_timeout = 0;\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSELECT pg_catalog.set_config('search_path', '', false);\nSET check_function_bodies = false;\nSET xmloption = content;\nSET client_min_messages = warning;\nSET row_security = off;\n\n")
 	c.WriteString("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;\n\nSET default_tablespace = '';\n\nSET default_table_access_method = heap;\n\n")
 	tables := d.db.public
@@ -384,8 +386,8 @@ func (d *Decoys) chunk() string {
 	qa := d.world.qa()
 	name := d.script[strings.LastIndex(d.script, "/")+1:]
 	return fmt.Sprintf(`const e="%s",o={username:%q,password:%q};async function t(n,s={}){const r=localStorage.getItem("admin_token"),a=await fetch(e+n,{...s,headers:{"Content-Type":"application/json",...r?{Authorization:`+"`Bearer ${r}`"+`}:{},...s.headers}});if(!a.ok)throw new Error(`+"`${a.status}`"+`);return a.json()}const i={login:(n,s)=>t("/admin/auth/login",{method:"POST",body:JSON.stringify({username:n,password:s})}),loginAsQa:()=>i.login(o.username,o.password),config:()=>t("/admin/config"),users:(n=0)=>t("/admin/%s?skip="+n),apiKeys:()=>t("/admin/api-keys"),backups:()=>t("/admin/backups"),auditLogs:(n=0)=>t("/admin/audit-logs?skip="+n),debug:()=>t("/internal/debug"),fetchUrl:n=>t("/integrations/fetch?url="+encodeURIComponent(n)),download:n=>fetch(e+"/files/download?path="+encodeURIComponent(n))};export{i as adminApi};
-//# sourceMappingURL=%s.map
-`, d.base, qa.username, qa.password, pickName(d), name)
+%s//# sourceMappingURL=%s.map
+`, d.base, qa.username, qa.password, pickName(d), d.breadcrumb(servicesPath), name)
 }
 
 func (d *Decoys) sourceMap() string {

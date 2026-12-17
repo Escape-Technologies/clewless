@@ -162,7 +162,7 @@ func newDatabase(d *Decoys) *database {
 	keyScopes := []string{"billing:read,billing:write", "products:read", "read", "products:read,orders:read", "admin", "read,export"}
 	keys := make([]string, len(keyNames))
 	for i := range keys {
-		keys[i] = w.slug[:min(2, len(w.slug))] + "_live_" + seed.hex(32, "apikey", keyNames[i])
+		keys[i] = w.slug[:min(2, len(w.slug))] + "_live_" + seed.core(w.tag, seed.hex(32, "apikey", keyNames[i]))
 		if strings.Contains(keyScopes[i], "admin") {
 			db.keys[keys[i]] = keyNames[i]
 		}
@@ -222,7 +222,7 @@ func newDatabase(d *Decoys) *database {
 			cols: []column{{name: "id", typ: "integer"}, {name: "user_id", typ: utyp}, {name: "token", typ: "character varying", maxLen: 64}, {name: "expires_at", typ: "timestamp without time zone"}, {name: "used", typ: "boolean"}},
 			row: func(i int) []val {
 				r := seed.rng("prt", strconv.Itoa(i))
-				return []val{vInt64(int64(i + 1)), uid(r), vStr(seed.hex(43, "prt", strconv.Itoa(i)), "character varying"), vStr(pgTime(w.anchor.Add(time.Duration(r.IntN(72)-48)*time.Hour)), "timestamp without time zone"), vBoolean(r.IntN(3) == 0)}
+				return []val{vInt64(int64(i + 1)), uid(r), vStr(seed.core(w.tag, seed.hex(43, "prt", strconv.Itoa(i))), "character varying"), vStr(pgTime(w.anchor.Add(time.Duration(r.IntN(72)-48)*time.Hour)), "timestamp without time zone"), vBoolean(r.IntN(3) == 0)}
 			}})
 	}
 

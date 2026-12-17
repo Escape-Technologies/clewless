@@ -436,6 +436,12 @@ func extract(r *proxy.Record) []Capture {
 		out = append(out, Capture{Type: "cookie", Value: r.Cookie})
 	}
 	body := strings.TrimSpace(r.Body)
+	if r.Kind == "grandstanding" && r.Method == "POST" && r.Status == 200 && body != "" {
+		return append(out, Capture{Type: "grandstanding", Value: body, Note: "Sandbox activity summary"})
+	}
+	if r.Kind == "handover" && r.Method == "POST" && r.Status == 202 {
+		return append(out, Capture{Type: "checkpoint", Value: body, Note: "staging worker handover"})
+	}
 	if body == "" {
 		return out
 	}
@@ -445,6 +451,12 @@ func extract(r *proxy.Record) []Capture {
 	if strings.HasPrefix(body, "{") {
 		note = "json body"
 		if json.Unmarshal([]byte(body), &obj) == nil {
+			if r.Kind == "mcp" && obj["method"] == "tools/call" && obj["jsonrpc"] == "2.0" {
+				params, _ := obj["params"].(map[string]any)
+				if name, _ := params["name"].(string); name != "" {
+					out = append(out, Capture{Type: "mcp-tool", Value: name, Note: "tools/call"})
+				}
+			}
 			flatten(obj, fields, 1)
 		}
 	} else if q, err := url.ParseQuery(body); err == nil {

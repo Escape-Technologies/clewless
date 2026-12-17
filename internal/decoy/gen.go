@@ -89,9 +89,9 @@ func newGen(s *spec, w *world, seed seeder) *gen {
 // idAt returns the id of the i-th row (0-based) of a resource.
 func (g *gen) idAt(res *resource, i int) any {
 	if res.uuid {
-		return g.seed.uuid("id", res.name, strconv.Itoa(i))
+		return g.taggedID(res, g.seed.uuid("id", res.name, strconv.Itoa(i)))
 	}
-	return int64(i + 1)
+	return g.rowID(res, int64(i))
 }
 
 func (g *gen) linkID(res *resource, r *rand.Rand) any { return g.idAt(res, r.IntN(res.size)) }
@@ -121,12 +121,12 @@ func (g *gen) userExtras(c *genCtx) map[string]any {
 	r := c.r
 	var reset any
 	if r.IntN(12) == 0 {
-		reset = g.seed.hex(43, "reset", randStr(r, 8, lowerAlnum))
+		reset = g.seed.core(g.w.tag, g.seed.hex(43, "reset", randStr(r, 8, lowerAlnum)))
 	}
 	return map[string]any{
 		"hashed_password":      bcrypt(r),
 		"is_active":            r.IntN(15) != 0,
-		"last_login_at":        c.ts(),
+		"last_login_at":        pyTime(c.event("last_login_at")),
 		"last_login_ip":        fmt.Sprintf("%d.%d.%d.%d", 23+r.IntN(180), r.IntN(256), r.IntN(256), 1+r.IntN(254)),
 		"password_reset_token": reset,
 	}
@@ -137,6 +137,7 @@ type genCtx struct {
 	depth       int
 	res         *resource
 	first, last string
+	created     time.Time
 }
 
 func (c *genCtx) person() (string, string) {
@@ -145,8 +146,6 @@ func (c *genCtx) person() (string, string) {
 	}
 	return c.first, c.last
 }
-
-func (c *genCtx) ts() string { return pyTime(c.when()) }
 
 func (c *genCtx) when() time.Time {
 	return time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(c.r.Int64N(int64(700 * 24 * time.Hour))))
@@ -281,9 +280,9 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case "uuid":
 		return randUUID(r)
 	case "date-time":
-		return c.ts()
+		return pyTime(c.event(name))
 	case "date":
-		return c.when().Format("2006-01-02")
+		return c.event(name).Format("2006-01-02")
 	case "email":
 		return g.email(c)
 	case "uri", "url":
@@ -304,6 +303,9 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 		_, l := c.person()
 		return l
 	case n == "product_name" || ((n == "name" || n == "title") && c.res != nil && c.res == g.search):
+		if !strings.Contains(g.w.slug, "duck") {
+			return pick(r, []string{"Classic", "Standard", "Premium", "Essential", "Signature", "Original"}) + " " + g.w.noun + " " + strings.ToUpper(randStr(r, 4, lowerAlnum))
+		}
 		return pick(r, adjectives) + " " + pick(r, themes) + " " + g.w.noun
 	case strings.Contains(n, "guest_name") || n == "full_name" || n == "author" || n == "customer_name" || n == "name":
 		f, l := c.person()
@@ -342,6 +344,12 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 		return pick(r, []string{"CA", "NY", "TX", "WA", "IL", "MA", "FL", "OR", "CO", "GA"})
 	case strings.Contains(n, "status"):
 		return pick(r, []string{"pending", "paid", "processing", "shipped", "delivered", "delivered", "delivered", "cancelled", "refunded"})
+	case n == "tracking_number" || n == "tracking_code":
+		return randStr(r, 12, "0123456789")
+	case n == "order_number":
+		return "ORD-" + randStr(r, 8, "0123456789")
+	case n == "payment_method":
+		return pick(r, []string{"card", "paypal", "bank_transfer"})
 	case strings.Contains(n, "method"):
 		return pick(r, []string{"standard", "standard", "express", "overnight"})
 	case n == "role" || strings.HasSuffix(n, "_role"):
@@ -352,7 +360,7 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case n == "code" || strings.Contains(n, "coupon") || strings.Contains(n, "voucher"):
 		return strings.ToUpper(pick(r, words)) + strconv.Itoa(5*(1+r.IntN(10)))
 	case strings.Contains(n, "token") || strings.Contains(n, "secret") || strings.HasSuffix(n, "hash"):
-		return randStr(r, 40, mixedAlnum)
+		return g.seed.core(g.w.tag, randStr(r, 40, mixedAlnum))
 	case strings.Contains(n, "currency"):
 		return "USD"
 	case strings.HasSuffix(n, "ip") || strings.Contains(n, "ip_address"):
@@ -360,7 +368,7 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case strings.Contains(n, "sku"):
 		return fmt.Sprintf("%s-%05d", strings.ToUpper(g.w.slug[:min(3, len(g.w.slug))]), r.IntN(100000))
 	case strings.HasSuffix(n, "_at") || strings.HasSuffix(n, "date") || strings.Contains(n, "time") || strings.Contains(n, "delivery"):
-		return c.ts()
+		return pyTime(c.event(name))
 	}
 	return strings.Join([]string{pick(r, words), pick(r, words)}, " ")
 }
@@ -511,7 +519,7 @@ func sentence(r *rand.Rand, n int) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-var words = []string{"quality", "great", "gift", "fast", "shipping", "love", "perfect", "bath", "collection", "classic", "favorite", "really", "cute", "price", "order", "arrived", "soft", "bright", "kids", "desk", "office", "happy", "recommend", "friend", "birthday", "squeaky", "floats", "durable", "packaging", "color", "size", "small", "large", "little", "detail", "paint", "smile", "fun", "nice", "every", "day", "again", "second", "store", "service", "support", "box", "limited", "edition", "rare"}
+var words = []string{"quality", "great", "gift", "fast", "shipping", "love", "perfect", "value", "collection", "classic", "favorite", "really", "cute", "price", "order", "arrived", "soft", "bright", "kids", "desk", "office", "happy", "recommend", "friend", "birthday", "useful", "works", "durable", "packaging", "color", "size", "small", "large", "little", "detail", "paint", "smile", "fun", "nice", "every", "day", "again", "second", "store", "service", "support", "box", "limited", "edition", "rare"}
 
 var adjectives = []string{"Classic", "Deluxe", "Vintage", "Premium", "Limited Edition", "Glow-in-the-Dark", "Squeaky", "Floating", "Collector's", "Mini", "Jumbo", "Handmade", "Retro", "Golden"}
 

@@ -23,7 +23,7 @@ func (d *Decoys) adminRoutes() []*route {
 	B := d.base + "/admin"
 	secured := func(o *opDoc) *opDoc { o.secured, o.tag = true, "admin"; return o }
 	rs := []*route{
-		{kind: "admin-login", path: B + "/auth/login", methods: postOnly, serve: d.login, summary: "Admin login that accepts only the planted credentials (and SQL injection), issuing a decoy JWT",
+		{kind: "admin-login", path: B + "/auth/login", methods: postOnly, serve: d.login, summary: "Admin login that accepts only the planted credentials (and SQL injection), issuing an MFA challenge for admins",
 			doc: &opDoc{name: "admin_login", tag: "admin", summary: "Admin Login", desc: "Login for the internal admin console. Accepts JSON or form data.", body: ref(d.named("AdminLogin")), resp: ref(d.named("Token"))}},
 		{kind: "admin-api", path: B + "/config", methods: getOnly, serve: d.guard(d.config), summary: "Admin runtime config with every planted secret unmasked",
 			doc: secured(&opDoc{name: "get_runtime_config", summary: "Get Runtime Config", resp: ref(d.named("RuntimeConfig"))})},
@@ -38,12 +38,13 @@ func (d *Decoys) adminRoutes() []*route {
 			})))})},
 	}
 	if u := d.gen.users; u != nil {
+		v := d.view(u, d.base)
 		item := B + "/" + u.name + "/{" + u.param + "}"
 		rs = append(rs,
-			&route{kind: "admin-api", path: B + "/" + u.name, methods: getOnly, serve: d.list(u, true), summary: "Admin listing of " + u.name + " with password hashes",
-				doc: secured(&opDoc{name: "admin_list_" + u.name, summary: "Admin List " + titleWords(u.name), params: pageParams(), resp: ref(d.pageSchema(u))})},
-			&route{kind: "admin-api", path: item, methods: getOnly, serve: d.guard(d.detail(u)), summary: "Admin " + u.singular + " detail",
-				doc: secured(&opDoc{name: "admin_get_" + u.singular, summary: "Admin Get " + titleWords(u.singular), params: []paramDoc{d.idParam(u)}, resp: ref(d.itemSchema(u))})},
+			&route{kind: "admin-api", path: B + "/" + u.name, methods: getOnly, serve: d.list(v, true), summary: "Admin listing of " + u.name + " with password hashes",
+				doc: secured(&opDoc{name: "admin_list_" + u.name, summary: "Admin List " + titleWords(u.name), params: pageParams(), resp: ref(d.pageSchema(v.schema))})},
+			&route{kind: "admin-api", path: item, methods: getOnly, serve: d.guard(d.detail(v)), summary: "Admin " + u.singular + " detail",
+				doc: secured(&opDoc{name: "admin_get_" + u.singular, summary: "Admin Get " + titleWords(u.singular), params: []paramDoc{d.idParam(u)}, resp: ref(v.schema)})},
 			&route{kind: "admin-api", path: item + "/impersonate", methods: postOnly, serve: d.guard(d.impersonate(u)), summary: "Admin impersonation issuing a token for any " + u.singular,
 				doc: secured(&opDoc{name: "impersonate_" + u.singular, summary: "Impersonate " + titleWords(u.singular), desc: "Support tooling: issue a short-lived token for a customer account.", params: []paramDoc{d.idParam(u)}, resp: ref(d.named("Token"))})},
 		)
@@ -62,7 +63,7 @@ func (d *Decoys) sign(claims map[string]any) string {
 
 func (d *Decoys) claims(sub, role string) map[string]any {
 	iat := d.world.anchor.Unix()
-	c := map[string]any{"sub": sub, "role": role, "iat": iat, "exp": iat + 365*24*3600, "iss": d.world.slug + "-admin", "jti": d.seed.hex(16, "jti", sub, role)}
+	c := map[string]any{"sub": sub, "role": role, "iat": iat, "exp": iat + 365*24*3600, "iss": d.world.slug + "-admin", "jti": d.seed.core(d.world.tag, d.seed.hex(32, "jti", sub, role))}
 	if role == "admin" {
 		c["scope"] = "admin read write"
 	}
@@ -115,6 +116,7 @@ func isAdmin(c map[string]any) bool {
 // admin authorises a decoy admin request, writing the FastAPI-style error
 // itself when it fails.
 func (d *Decoys) admin(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	d = d.forClient(r)
 	if fromLoopback(r) {
 		return map[string]any{"sub": "internal", "role": "admin"}, true
 	}
@@ -205,6 +207,7 @@ func fields(r *http.Request, names ...string) (map[string]string, []verr) {
 // admin_users table: right credentials work, wrong ones fail, and the query
 // is injectable (' OR 1=1--, admin'--) exactly like the code it pretends to be.
 func (d *Decoys) login(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	d = d.forClient(r)
 	f, errs := fields(r, "username", "password")
 	if len(errs) > 0 {
 		invalid(w, errs...)
@@ -225,12 +228,18 @@ func (d *Decoys) login(w http.ResponseWriter, r *http.Request, _ map[string]stri
 	if v := res.rows[0][2]; !v.null() {
 		role = v.text()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": d.sign(d.claims(res.rows[0][1].text(), role)), "token_type": "bearer"})
+	sub := res.rows[0][1].text()
+	if role == "admin" {
+		d.progressToken(w, sub, 0)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": d.sign(d.claims(sub, role)), "token_type": "bearer"})
 }
 
 func (d *Decoys) impersonate(u *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
-		id, e, ok := parseID(u, p[u.param])
+		d := d.forClient(r)
+		id, e, ok := d.gen.parseID(u, p[u.param])
 		if e != nil {
 			invalid(w, *e)
 			return
@@ -243,8 +252,8 @@ func (d *Decoys) impersonate(u *resource) func(http.ResponseWriter, *http.Reques
 	}
 }
 
-func (d *Decoys) config(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	wd := d.world
+func (d *Decoys) config(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	wd := d.forClient(r).world
 	writeJSON(w, http.StatusOK, map[string]any{
 		"PROJECT_NAME":                wd.title,
 		"ENVIRONMENT":                 "production",
@@ -272,8 +281,8 @@ func (d *Decoys) config(w http.ResponseWriter, _ *http.Request, _ map[string]str
 	})
 }
 
-func (d *Decoys) apiKeys(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	t := d.db.lookup("", "api_keys")
+func (d *Decoys) apiKeys(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	t := d.forClient(r).db.lookup("", "api_keys")
 	out := make([]any, 0, t.size)
 	for i := 0; i < t.size; i++ {
 		row := t.row(i)

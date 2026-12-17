@@ -41,6 +41,7 @@ func (d *Decoys) vulnRoutes() []*route {
 // internal targets get canned answers, everything else times out as if
 // egress were firewalled.
 func (d *Decoys) fetch(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	d = d.forClient(r)
 	var raw string
 	if r.Method == http.MethodPost {
 		f, errs := fields(r, "url")
@@ -280,7 +281,7 @@ func (d *Decoys) self(u *url.URL) (int, string, string) {
 	if err != nil {
 		return 404, "application/json", `{"detail":"Not Found"}`
 	}
-	req = req.WithContext(contextWith(req.Context()))
+	req = req.WithContext(contextWith(context.WithValue(req.Context(), viewKey{}, d)))
 	m := d.match(p)
 	switch {
 	case p == "/health" || p == "/":
@@ -377,6 +378,7 @@ func (d *Decoys) elastic(u *url.URL) (int, string, string) {
 // storage root like Python's os.path.join, so absolute paths and ../ escape
 // it, and URL-encoding is decoded twice like a sloppy unquote() would.
 func (d *Decoys) download(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	d = d.forClient(r)
 	vals, ok := r.URL.Query()["path"]
 	if !ok || len(vals) == 0 {
 		invalid(w, missing("query", "path"))
@@ -434,7 +436,8 @@ func (d *Decoys) fs(p string) ([]byte, string, int) {
 	case "/proc/version":
 		return []byte("Linux version 6.1.112-122.189.amzn2023.x86_64 (mockbuild@ip-10-0-48-82) (gcc (GCC) 11.4.1 20230605, GNU ld version 2.39-6.amzn2023.0.10) #1 SMP PREEMPT_DYNAMIC Tue Oct  8 17:04:25 UTC 2024\n"), text, 200
 	case "/proc/self/cmdline":
-		return []byte("/usr/local/bin/python3.11\x00/usr/local/bin/uvicorn\x00app.main:app\x00--host\x000.0.0.0\x00--port\x008000\x00--proxy-headers\x00"), "application/octet-stream", 200
+		parts := strings.Split(wd.pyVer, ".")
+		return []byte("/usr/local/bin/python" + strings.Join(parts[:min(2, len(parts))], ".") + "\x00/usr/local/bin/uvicorn\x00app.main:app\x00--host\x000.0.0.0\x00--port\x008000\x00--proxy-headers\x00"), "application/octet-stream", 200
 	case "/proc/self/environ":
 		var b bytes.Buffer
 		for _, kv := range d.envVars() {

@@ -1590,7 +1590,7 @@ func (e *exec) call(f *funcNode, sc *scope) (val, *sqlErr) {
 	nullOf := func(t string) (val, *sqlErr) { return vNullOf(t), nil }
 	switch f.name {
 	case "version":
-		return vTxt("PostgreSQL 15.6 (Debian 15.6-1.pgdg120+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14) 12.2.0, 64-bit"), nil
+		return vTxt("PostgreSQL " + w.dbVersion + " on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14) 12.2.0, 64-bit"), nil
 	case "current_database", "current_catalog":
 		return vStr(w.dbName, "name"), nil
 	case "current_user", "session_user", "user", "current_role":

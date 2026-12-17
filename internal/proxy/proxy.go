@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Escape-Technologies/clewless/internal/client"
 )
 
 // Decoys serves deception. Handles and Kind must be cheap and side-effect
@@ -33,6 +35,8 @@ type Decoys interface {
 
 // Lures are the decoy advertisements injected into upstream documents.
 type Lures struct {
+	ScopeNotice    string         // opt-in engagement notice, empty by default
+	Comment        string         // plain HTML comment without a corresponding link
 	RobotsDisallow []string       // appended as Disallow lines to robots.txt
 	Links          []Link         // listed in an HTML comment and as hidden links
 	Script         string         // path added as a deferred <script> tag
@@ -45,6 +49,8 @@ type Link struct{ Path, Hint string }
 
 // Config describes one listener's proxy.
 type Config struct {
+	discovered *routes
+
 	Name     string         // listener name in the request log
 	Upstream *url.URL       // scheme and host of the protected application
 	Spec     map[string]any // the upstream OpenAPI document; its paths are always proxied
@@ -58,6 +64,8 @@ type Config struct {
 	// Its entrance is advertised with the other lures.
 	Maze       *url.URL
 	MazePrefix string
+
+	BypassKey string // separate HMAC key for authorized testers; empty disables bypass
 }
 
 // Proxy is an http.Handler for one listener.
@@ -74,6 +82,7 @@ type Proxy struct {
 	maze       *url.URL
 	mazePrefix string
 	mazeRP     *httputil.ReverseProxy
+	bypassKey  string
 }
 
 // New builds the proxy. With decoys enabled it first asks the upstream what
@@ -94,11 +103,12 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 		MaxIdleConnsPerHost:   64,
 	}
 	p := &Proxy{
-		name:     c.Name,
-		upstream: c.Upstream,
-		decoys:   c.Decoys,
-		log:      c.Log,
-		maze:     c.Maze,
+		name:      c.Name,
+		upstream:  c.Upstream,
+		decoys:    c.Decoys,
+		log:       c.Log,
+		maze:      c.Maze,
+		bypassKey: c.BypassKey,
 	}
 	p.routes = newRoutes(c.Spec, c.Upstream, &http.Client{
 		Transport:     tr,
@@ -106,7 +116,11 @@ func New(ctx context.Context, c Config) (*Proxy, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	})
 	if c.Decoys != nil || c.Maze != nil {
-		if err := p.routes.discover(ctx); err != nil {
+		if c.discovered != nil {
+			p.routes.pages = c.discovered.pages
+			p.routes.fallback = c.discovered.fallback
+			p.routes.robots = c.discovered.robots
+		} else if err := p.routes.discover(ctx, nil); err != nil {
 			return nil, err
 		}
 		var l Lures
@@ -175,7 +189,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w}
 	st := &state{origin: publicOrigin(r)}
-	entry := Record{Listener: p.name, IP: clientIP(r), Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, UA: r.UserAgent()}
+	entry := Record{Listener: p.name, IP: client.IP(r), Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, UA: r.UserAgent()}
 
 	// Real routes win: API templates go upstream untouched before any decoy
 	// is consulted, and other claimed paths are checked against the upstream.
@@ -183,6 +197,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// crawlers fetch it routinely.
 	api := p.routes.isAPI(r.URL.Path)
 	switch {
+	case p.consumeBypass(r.Header, start.Unix()):
+		entry.Class = "bypass"
+		p.rp.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
 	case p.robots != nil && r.URL.Path == "/robots.txt" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		entry.Class, entry.Kind = "lure", "robots"
 		rec.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -227,6 +244,20 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if detector, ok := p.decoys.(interface {
+		ClientTag(string) string
+		DecodeCanary(string) string
+	}); ok {
+		entry.ClientTag = detector.ClientTag(entry.IP)
+		for _, value := range []string{r.Header.Get("Authorization"), r.Header.Get("X-API-Key"), entry.Body, entry.Query, r.Header.Get("Cookie"), entry.Path} {
+			if value != "" {
+				if tag := detector.DecodeCanary(value); tag != "" {
+					entry.CanaryOrigin = tag
+					break
+				}
+			}
+		}
+	}
 	entry.Status = rec.status
 	if entry.Status == 0 {
 		entry.Status = http.StatusOK
@@ -262,7 +293,7 @@ func (p *Proxy) rewriteMaze(pr *httputil.ProxyRequest) {
 	pr.SetURL(p.maze)
 	origin, _ := url.Parse(publicOrigin(pr.In))
 	pr.Out.Host = origin.Host
-	pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
+	pr.Out.Header.Set("X-Forwarded-For", client.IP(pr.In))
 	pr.Out.Header.Set("X-Forwarded-Host", origin.Host)
 	pr.Out.Header.Set("X-Forwarded-Proto", origin.Scheme)
 }
@@ -299,20 +330,6 @@ func publicOrigin(r *http.Request) string {
 		host = r.Host
 	}
 	return proto + "://" + host
-}
-
-func clientIP(r *http.Request) string {
-	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
-		return ip
-	}
-	if ip := first(r.Header.Get("X-Forwarded-For")); ip != "" {
-		return ip
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func first(list string) string {
@@ -426,5 +443,6 @@ func readSpec(ctx context.Context, src string) (map[string]any, error) {
 	if _, ok := spec["paths"].(map[string]any); !ok {
 		return nil, fmt.Errorf("OpenAPI spec has no paths")
 	}
+	fromSwagger2(spec)
 	return spec, nil
 }

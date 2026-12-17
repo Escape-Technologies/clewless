@@ -70,6 +70,7 @@ func (d *Decoys) shadows(rt *route) bool {
 // mirror returns the endless listing and the per-id detail of a resource
 // under prefix. A sub-resource lives below its parent's detail path.
 func (d *Decoys) mirror(prefix string, res *resource) []*route {
+	v := d.view(res, prefix)
 	listName, getName, tag, params := "list_"+res.name, "get_"+res.singular, res.name, []paramDoc(nil)
 	if p := res.parent; p != nil {
 		prefix += "/" + p.name + "/{" + p.param + "}"
@@ -80,10 +81,10 @@ func (d *Decoys) mirror(prefix string, res *resource) []*route {
 		list += "/"
 	}
 	return []*route{
-		{kind: "internal-api", path: list, methods: getOnly, serve: d.list(res, false), summary: "Unauthenticated listing of " + res.name + " that paginates forever with stable pages",
-			doc: &opDoc{name: listName, tag: tag, summary: titleWords(listName), desc: "Paginated listing (cursor-free).", params: append(params, pageParams()...), resp: ref(d.pageSchema(res))}},
-		{kind: "idor", path: prefix + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(res), summary: "Unauthenticated " + res.singular + " detail: any guessable id resolves (IDOR/BOLA)",
-			doc: &opDoc{name: getName, tag: tag, summary: titleWords(getName), params: append(params[:len(params):len(params)], d.idParam(res)), resp: ref(d.itemSchema(res))}},
+		{kind: "internal-api", path: list, methods: getOnly, serve: d.list(v, false), summary: "Unauthenticated listing of " + res.name + " that paginates forever with stable pages",
+			doc: &opDoc{name: listName, tag: tag, summary: titleWords(listName), desc: "Paginated listing (cursor-free).", params: append(params, pageParams()...), resp: ref(d.pageSchema(v.schema))}},
+		{kind: "idor", path: prefix + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(v), summary: "Unauthenticated " + res.singular + " detail: guessable IDs with gaps (IDOR/BOLA)",
+			doc: &opDoc{name: getName, tag: tag, summary: titleWords(getName), params: append(params[:len(params):len(params)], d.idParam(res)), resp: ref(v.schema)}},
 	}
 }
 
@@ -117,13 +118,15 @@ func page(q url.Values, defLimit int) (int, int, []verr) {
 
 // list serves an endless, stable listing: item i is always the same object
 // and every page links to a next one.
-func (d *Decoys) list(res *resource, admin bool) func(http.ResponseWriter, *http.Request, map[string]string) {
+func (d *Decoys) list(v namespaceView, admin bool) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
+		d := d.forClient(r)
 		if admin {
 			if _, ok := d.admin(w, r); !ok {
 				return
 			}
 		}
+		res := v.res
 		owner, off, ok := d.owner(w, res, p)
 		if !ok {
 			return
@@ -135,7 +138,7 @@ func (d *Decoys) list(res *resource, admin bool) func(http.ResponseWriter, *http
 		}
 		items := make([]any, 0, limit)
 		for i := skip; i < skip+limit; i++ {
-			items = append(items, own(res, d.gen.item(res, d.gen.idAt(res, i+off)), owner))
+			items = append(items, v.item(d, d.gen.idAt(res, i+off), owner))
 		}
 		writeJSON(w, http.StatusOK, pageBody(r.URL.Path, items, skip, limit))
 	}
@@ -151,13 +154,15 @@ func pageBody(p string, items []any, skip, limit int) map[string]any {
 	}
 }
 
-func (d *Decoys) detail(res *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
+func (d *Decoys) detail(v namespaceView) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
+		res := v.res
+		d := d.forClient(r)
 		owner, _, ok := d.owner(w, res, p)
 		if !ok {
 			return
 		}
-		id, e, ok := parseID(res, p[res.param])
+		id, e, ok := d.gen.parseID(res, p[res.param])
 		if e != nil {
 			invalid(w, *e)
 			return
@@ -166,26 +171,26 @@ func (d *Decoys) detail(res *resource) func(http.ResponseWriter, *http.Request, 
 			detail(w, http.StatusNotFound, strings.ToUpper(res.singular[:1])+res.singular[1:]+" not found")
 			return
 		}
-		writeJSON(w, http.StatusOK, own(res, d.gen.item(res, id), owner))
+		writeJSON(w, http.StatusOK, v.item(d, id, owner))
 	}
 }
 
 // parseID validates a path id the way pydantic would. ok is false for a
-// well-formed id that cannot exist (non-positive integers).
-func parseID(res *resource, raw string) (any, *verr, bool) {
+// well-formed id that does not exist.
+func (g *gen) parseID(res *resource, raw string) (any, *verr, bool) {
 	loc := []any{"path", res.param}
 	if !res.uuid {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
 			return nil, &verr{Type: "int_parsing", Loc: loc, Msg: "Input should be a valid integer, unable to parse string as an integer", Input: raw}, false
 		}
-		return n, nil, n > 0 && n < 1<<53
+		return n, nil, g.exists(res, n)
 	}
 	u, msg := normUUID(raw)
 	if msg != "" {
 		return nil, &verr{Type: "uuid_parsing", Loc: loc, Msg: "Input should be a valid UUID, " + msg, Input: raw, Ctx: map[string]any{"error": msg}}, false
 	}
-	return u, nil, true
+	return u, nil, u == g.taggedID(res, u)
 }
 
 func normUUID(s string) (string, string) {
@@ -217,6 +222,7 @@ func normUUID(s string) (string, string) {
 // export dumps the first rows of a resource table, sensitive columns included.
 func (d *Decoys) export(res *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		d := d.forClient(r)
 		format := r.URL.Query().Get("format")
 		switch format {
 		case "", "csv":
@@ -271,8 +277,8 @@ func (d *Decoys) health(w http.ResponseWriter, _ *http.Request, _ map[string]str
 
 // debug is the classic forgotten endpoint: masked database URL, but the
 // bootstrap admin credentials leak unmasked.
-func (d *Decoys) debug(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	wd := d.world
+func (d *Decoys) debug(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	wd := d.forClient(r).world
 	var routes []string
 	for _, rt := range d.routes {
 		if !rt.prefix && strings.HasPrefix(rt.path, d.base) {

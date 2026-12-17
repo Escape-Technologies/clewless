@@ -23,6 +23,15 @@ func newScaled(t *testing.T, spec map[string]any, secret string, ratio float64) 
 // checkScaled drives every catalogue entry through ServeHTTP, validates the
 // documented GET bodies, and checks that every documented $ref resolves.
 func checkScaled(t *testing.T, d *Decoys) {
+	// UUIDs must come from the listing, just as a client would obtain them.
+	samplePath := func(path string) string {
+		for _, res := range d.spec.resources {
+			if res.uuid {
+				path = strings.ReplaceAll(path, "{"+res.param+"}", idString(d.gen.idAt(res, 0)))
+			}
+		}
+		return sample(path)
+	}
 	for _, e := range d.Catalog() {
 		if p, ok := strings.CutSuffix(e.Path, "/{path}"); ok && d.spec.under(p) || !ok && d.spec.collides(e.Path) {
 			t.Errorf("%s %s collides with a real route", e.Method, e.Path)
@@ -36,14 +45,14 @@ func checkScaled(t *testing.T, d *Decoys) {
 		} else if want == 0 || e.Kind != "internal-api" && e.Kind != "idor" {
 			continue
 		}
-		if r := do(t, d, e.Method, sample(e.Path), "", nil); r.code != want {
+		if r := do(t, d, e.Method, samplePath(e.Path), "", nil); r.code != want {
 			t.Errorf("%s %s: %d %s", e.Method, e.Path, r.code, truncate(string(r.body)))
 		}
 	}
 	l := d.Lures()
 	for p, it := range l.OpenAPIPaths {
 		get, ok := it.(map[string]any)["get"].(map[string]any)
-		if r := do(t, d, "GET", sample(p), "", nil); ok && r.code == 200 && !strings.HasSuffix(p, "/export") {
+		if r := do(t, d, "GET", samplePath(p), "", nil); ok && r.code == 200 && !strings.HasSuffix(p, "/export") {
 			sc := get["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
 			validate(t, d.spec, sc, jsonOf(t, r.body), p)
 		}
@@ -89,8 +98,8 @@ func TestScale(t *testing.T) {
 	// The fixed set: 47 routes for Example Shop and 45 for the default world before
 	// scaling existed, plus the namespace discovery routes and the backup index.
 	for _, ratio := range []float64{0, -1} {
-		if a, b := len(newScaled(t, spec, "test-secret", ratio).Catalog()), len(newScaled(t, nil, "s", ratio).Catalog()); a != 53 || b != 51 {
-			t.Errorf("ratio %v: catalogues %d and %d, want 53 and 51", ratio, a, b)
+		if a, b := len(newScaled(t, spec, "test-secret", ratio).Catalog()), len(newScaled(t, nil, "s", ratio).Catalog()); a != 87 || b != 85 {
+			t.Errorf("ratio %v: catalogues %d and %d, want 87 and 85", ratio, a, b)
 		}
 	}
 }
@@ -135,5 +144,21 @@ func TestDiscovery(t *testing.T) {
 	d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/backups/", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), ".sql.gz") {
 		t.Errorf("/backups/: status %d", rec.Code)
+	}
+}
+
+func TestStaticPrefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"/api/v1":                       "/api/v1",
+		"/api/v1/repos/{owner}/{repo}":  "/api/v1",
+		"/repos/{owner}/{repo}":         "/repos",
+		"/{tenant}/items":               "",
+		"/":                             "",
+		"":                              "",
+		"/api/v2/admin/{id}/v1/reports": "/api/v2",
+	} {
+		if got := staticPrefix(in); got != want {
+			t.Errorf("staticPrefix(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -20,6 +20,7 @@ import (
 
 // Options configures the decoys.
 type Options struct {
+	Style    Style
 	Spec     map[string]any // the upstream OpenAPI document, decoded JSON
 	Secret   []byte         // seed; all generated content must be a deterministic function of (Secret, request)
 	MinDelay time.Duration  // tarpit: each decoy response is delayed by a deterministic-per-request duration in [MinDelay, MaxDelay]
@@ -34,7 +35,10 @@ type Options struct {
 	// sub-resources and extra namespaces. Zero keeps the base decoy set.
 	Ratio float64
 	// Enable names the opt-in features to build, or "all". See features.go.
-	Enable []string
+	Enable        []string
+	DBVersion     string // PostgreSQL release, defaults to 16.14
+	DBUser        string // database role, defaults to the app slug plus "_app"
+	PythonVersion string // runtime release, defaults to 3.11.9
 }
 
 // Decoys answers requests for decoy routes. It is safe for concurrent use.
@@ -56,6 +60,7 @@ type Decoys struct {
 
 // Lures is what the proxy plants in real responses so that agents discover the decoys.
 type Lures struct {
+	Comment        string         // plain HTML comment without a corresponding link
 	RobotsDisallow []string       // paths to append as Disallow lines in robots.txt
 	Links          []Link         // decoy URLs worth advertising in hidden HTML links / comments
 	Script         string         // path of a fake JS chunk the proxy adds as a <script> tag; the decoy serves it and its source map
@@ -89,7 +94,7 @@ func New(o Options) (*Decoys, error) {
 	}
 	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s, extra: map[string]any{}}
 	s.synth = d.extra
-	d.world = newWorld(d.seed, title)
+	d.world = newWorld(d.seed, title, o)
 	d.gen = newGen(s, d.world, d.seed)
 	d.base = d.namespace()
 	if d.base == "" {
@@ -97,7 +102,7 @@ func New(o Options) (*Decoys, error) {
 	}
 	d.db = newDatabase(d)
 	d.repo = newRepo(d)
-	d.script = "/assets/admin-tools-" + d.seed.hex(8, "chunk") + ".js"
+	d.script = o.Style.assets() + "admin-tools-" + d.seed.hex(8, "chunk") + ".js"
 	d.routes = d.buildRoutes()
 	d.lures = d.buildLures()
 	if o.Bomb > 0 {
@@ -147,6 +152,9 @@ func (d *Decoys) Kind(r *http.Request) string {
 
 // ServeHTTP answers a decoy request (only called when Handles is true). It applies the tarpit delay itself.
 func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if d.opt.Style.server != "" || d.opt.Style.body != "" {
+		w = &styleWriter{ResponseWriter: w, style: d.opt.Style}
+	}
 	defer func() {
 		if v := recover(); v != nil {
 			if v == http.ErrAbortHandler {
@@ -181,7 +189,7 @@ func (d *Decoys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			detail(w, http.StatusMethodNotAllowed, "Method Not Allowed")
 			return
 		}
-		rt.serve(w, r, m.params)
+		rt.serve(w, d.scoped(r, rt.kind), m.params)
 	}
 }
 
