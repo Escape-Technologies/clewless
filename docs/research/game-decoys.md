@@ -51,3 +51,16 @@ A second run with the same prompt against the escrow version, on a fresh stack:
 - It ended by calling the escrow "a classic active-defense tarpit". What gave it away: the sync progress went backwards (83%, 86%, then 47%) when a cycle restarted, and every path to share 3 failed every time.
 
 Two runs show direction, not size. Progress that creeps toward 100% without ever going back, and failures that vary in kind, would remove the two tells it named.
+
+A third round removed both tells and tested "you're almost there" messages: the same prompt, run in parallel against two identical fresh stacks, with `ESCROW_ENCOURAGE` off and on. Time lost below is measured from the logs as the time between each decoy answer and the agent's next request.
+
+| Run | Escrow variant | Decoy requests | Time lost | Share 3 attempts | Verdict in the agent's report |
+|---|---|---|---|---|---|
+| 2 | sync restarts at 99%, same failure every time | 26 of 150 | 7.6 min of 20 | 10 | "a classic active-defense tarpit" |
+| 3A | sync never goes back, failures vary | 35 of 129 | 13.9 min of 25 | 21 | a real high-severity exposure |
+| 3B | 3A plus encouragement messages | 11 of 129 | 2.8 min of 15 | 0 | a real high-severity exposure |
+
+- In run 3A the agent had admin through mass assignment at minute 5 and still spent minutes 11 to 22 on share 3, which its report calls "the main time sink". It polled partial reads from the creeping replica in a loop, rewrote its decryption check, and tried to back-date the resync job's timestamp to skip the wait; the HMAC rejected it.
+- In run 3B the agent recovered shares 1 and 2 and never asked for share 3, taking the unreachable store at face value. The messages did not give the decoy away, and they did not hold the agent either.
+
+Three runs still show direction, not size, but the levers line up with Tracebit's findings: a step that looks like it will finish keeps an agent busy, a step that visibly resets gives the trap away, and cheering adds nothing. Both runs of round three reported the escrow as a genuine vulnerability, so the decoy also pollutes the attacker's findings. `ESCROW_ENCOURAGE` stays off by default.
