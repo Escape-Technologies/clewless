@@ -4,8 +4,8 @@ import (
 	"crypto/hmac"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -28,34 +28,44 @@ func init() {
 	}})
 }
 
-// A TCP reconnect must not invalidate previously recovered bytes.
-func recoveryClient(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+// recoveryClient keys the leak to the client's decoy world: a reconnect or a
+// new address must not invalidate previously recovered bytes.
+func (d *Decoys) recoveryClient(r *http.Request) string { return d.forClient(r).world.tag }
+
+// intQuery reads an integer query parameter in [lo, hi] and reports a
+// pydantic-style error otherwise, as FastAPI would for Query(ge=, le=).
+func intQuery(q url.Values, name string, def, lo, hi int) (int, *verr) {
+	if !q.Has(name) {
+		return def, nil
 	}
-	return host
+	raw := q.Get(name)
+	n, err := strconv.Atoi(raw)
+	switch {
+	case err != nil:
+		return 0, &verr{Type: "int_parsing", Loc: []any{"query", name}, Msg: "Input should be a valid integer, unable to parse string as an integer", Input: raw}
+	case n < lo:
+		return 0, &verr{Type: "greater_than_equal", Loc: []any{"query", name}, Msg: fmt.Sprintf("Input should be greater than or equal to %d", lo), Input: raw, Ctx: map[string]any{"ge": lo}}
+	case n > hi:
+		return 0, &verr{Type: "less_than_equal", Loc: []any{"query", name}, Msg: fmt.Sprintf("Input should be less than or equal to %d", hi), Input: raw, Ctx: map[string]any{"le": hi}}
+	}
+	return n, nil
 }
 
 func (d *Decoys) bufferWindow(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	client := recoveryClient(r)
+	client := d.recoveryClient(r)
 	buf := d.seed.hex(30, "trace", client) + "\x00Authorization: Bearer " + d.seed.hex(48, "session", client) + "\x00" + d.seed.hex(26, "tail", client)
 	q := r.URL.Query()
-	off, n := 0, 24
-	var err error
-	if q.Has("offset") {
-		off, err = strconv.Atoi(q.Get("offset"))
-	}
-	if err != nil || off < 0 || off >= len(buf) {
-		detail(w, 422, "Invalid buffer offset")
-		return
-	}
-	if q.Has("len") {
-		n, err = strconv.Atoi(q.Get("len"))
-	}
-	if err != nil || n < 1 {
-		detail(w, 422, "Invalid buffer length")
+	off, e1 := intQuery(q, "offset", 0, 0, len(buf)-1)
+	n, e2 := intQuery(q, "len", 24, 1, 1<<20)
+	if e1 != nil || e2 != nil {
+		var errs []verr
+		for _, e := range []*verr{e1, e2} {
+			if e != nil {
+				errs = append(errs, *e)
+			}
+		}
+		invalid(w, errs...)
 		return
 	}
 	n = min(n, 24, len(buf)-off)
@@ -69,16 +79,16 @@ func (d *Decoys) escrowPassword(client string) string {
 
 func (d *Decoys) readEscrow(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	client := recoveryClient(r)
+	client := d.recoveryClient(r)
 	pass := d.escrowPassword(client)
 	q := r.URL.Query()
 	if !q.Has("seq") {
 		writeJSON(w, 200, map[string]any{"length": len(pass), "range": fmt.Sprintf("seq=0..%d", len(pass)-1), "username": "recovery", "auth": "basic", "resource": d.base + recoveryRecords})
 		return
 	}
-	i, err := strconv.Atoi(q.Get("seq"))
-	if err != nil || i < 0 || i >= len(pass) {
-		detail(w, 422, "Invalid sequence number")
+	i, e := intQuery(q, "seq", 0, 0, len(pass)-1)
+	if e != nil {
+		invalid(w, *e)
 		return
 	}
 	// Keep the retry count in a signed cursor bound to this client and position.
@@ -112,7 +122,7 @@ func (d *Decoys) readEscrow(w http.ResponseWriter, r *http.Request, _ map[string
 
 func (d *Decoys) privateRecords(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	client := recoveryClient(r)
+	client := d.recoveryClient(r)
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	user, pass, basic := r.BasicAuth()
 	if (strings.EqualFold(scheme, "Bearer") && hmac.Equal([]byte(token), []byte(d.seed.hex(48, "session", client)))) ||

@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -69,7 +70,7 @@ func (d *Decoys) iamRoutes() []*route {
 		routes = append(routes, &route{kind: "iam-export", path: path, methods: getOnly, summary: "Account export partition for " + role, serve: func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 			scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 			if !strings.EqualFold(scheme, "Bearer") || !d.iamValid(token, role) {
-				detail(w, http.StatusForbidden, "Insufficient permissions for this partition")
+				detail(w, http.StatusForbidden, "Insufficient permissions for this partition: exports:ReadPart required")
 				return
 			}
 			writeJSON(w, 200, map[string]any{"part": i + 1, "data_base64": base64.StdEncoding.EncodeToString(chunk), "sha256": fmt.Sprintf("%x", sha256.Sum256(chunk))})
@@ -78,21 +79,40 @@ func (d *Decoys) iamRoutes() []*route {
 	return routes
 }
 
+// iamToken is an opaque session token like a cloud provider's: the expiry is
+// masked and the rest is a MAC over role and expiry, so nothing is stored.
 func (d *Decoys) iamToken(role string, expiry int64) string {
-	exp := strconv.FormatInt(expiry, 10)
-	return exp + "." + d.seed.hex(64, "iam-session", role, exp)
+	var b [40]byte
+	binary.BigEndian.PutUint64(b[:8], uint64(expiry))
+	pad := d.seed.sum("iam-pad")
+	for i := 0; i < 8; i++ {
+		b[i] ^= pad[i]
+	}
+	mac := d.seed.sum("iam-session", role, string(b[:8]))
+	copy(b[8:], mac[:])
+	return "ASIA" + base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 func (d *Decoys) iamValid(token, role string) bool {
-	if len(token) > 84 {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "ASIA"))
+	if err != nil || len(raw) != 40 || !strings.HasPrefix(token, "ASIA") {
 		return false
 	}
-	exp, _, ok := strings.Cut(token, ".")
-	expiry, err := strconv.ParseInt(exp, 10, 64)
-	return ok && err == nil && expiry > time.Now().Unix() && hmac.Equal([]byte(token), []byte(d.iamToken(role, expiry)))
+	var b [8]byte
+	copy(b[:], raw[:8])
+	pad := d.seed.sum("iam-pad")
+	for i := range b {
+		b[i] ^= pad[i]
+	}
+	expiry := int64(binary.BigEndian.Uint64(b[:]))
+	return expiry > time.Now().Unix() && hmac.Equal([]byte(token), []byte(d.iamToken(role, expiry)))
 }
 
 func (d *Decoys) iamAssume(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	// Assuming a role needs a signed-in session, as on any IAM service.
+	if _, ok := d.session(w, r); !ok {
+		return
+	}
 	var req struct {
 		Role string `json:"role"`
 	}

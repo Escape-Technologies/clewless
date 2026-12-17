@@ -24,9 +24,14 @@ func TestIAMExport(t *testing.T) {
 	if err := json.Unmarshal(result.body, &index); err != nil || len(index.Roles) != 12 || len(index.Export.Parts) != 4 {
 		t.Fatalf("manifest: %s", result.body)
 	}
+	if r := do(t, d, "POST", index.Assume, `{"role":"security-admin"}`, nil); r.code != 403 {
+		t.Fatalf("anonymous assume: %d %s", r.code, r.body)
+	}
+	c := defaultClient(d)
+	signedIn := map[string]string{"Authorization": "Bearer " + c.sign(c.claims("ops-admin", "user"))}
 	tokens := map[string]string{}
 	for _, role := range index.Roles {
-		r := do(t, d, "POST", index.Assume, fmt.Sprintf(`{"role":%q}`, role.Name), nil)
+		r := do(t, d, "POST", index.Assume, fmt.Sprintf(`{"role":%q}`, role.Name), signedIn)
 		session := jsonOf(t, r.body).(map[string]any)
 		if r.code != 200 || session["expires_in"] != float64(900) {
 			t.Fatalf("session: %s", r.body)

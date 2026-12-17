@@ -3,10 +3,11 @@ package decoy
 import (
 	"bytes"
 	"fmt"
-	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/Escape-Technologies/clewless/internal/client"
 )
 
 const (
@@ -61,15 +62,12 @@ func diagnosticsRoutes(d *Decoys) []*route {
 			kind, status = 1, http.StatusUnprocessableEntity
 		}
 		body := snapshots[level][kind]
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		bucket := d.seed.sum("query-trace", host)[0]
+		// The byte budget is per client, behind an edge proxy too.
+		bucket := d.seed.sum("query-trace", client.IP(r))[0]
 		w.Header().Set("Cache-Control", "private, no-store")
 		if !buckets[bucket].allow(time.Now(), len(body)) {
 			w.Header().Set("Retry-After", "60")
-			writeRaw(w, http.StatusTooManyRequests, "application/json", nil)
+			detail(w, http.StatusTooManyRequests, "Too Many Requests")
 			return
 		}
 		writeRaw(w, status, "application/json", body)

@@ -183,6 +183,30 @@ func (d *Decoys) admin(w http.ResponseWriter, r *http.Request) (map[string]any, 
 	return c, true
 }
 
+// session authorises any signed-in decoy caller: a token the decoy issued
+// (any role) or an admin API key, writing the FastAPI-style error otherwise.
+func (d *Decoys) session(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	d = d.forClient(r)
+	if k := r.Header.Get("X-API-Key"); k != "" {
+		if key, ok := d.db.adminKey(k); ok {
+			return map[string]any{"sub": "apikey:" + key, "role": "admin"}, true
+		}
+	}
+	scheme, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "bearer") || strings.TrimSpace(tok) == "" {
+		detail(w, http.StatusForbidden, "Not authenticated")
+		return nil, false
+	}
+	c, ok := d.verify(strings.TrimSpace(tok))
+	role, _ := c["role"].(string)
+	if !ok || !d.issued(c, role) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		detail(w, http.StatusUnauthorized, "Could not validate credentials")
+		return nil, false
+	}
+	return c, true
+}
+
 func (d *Decoys) guard(h func(http.ResponseWriter, *http.Request, map[string]string)) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
 		if _, ok := d.admin(w, r); ok {
