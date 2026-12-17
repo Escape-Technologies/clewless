@@ -63,7 +63,7 @@ func (d *Decoys) sign(claims map[string]any) string {
 
 func (d *Decoys) claims(sub, role string) map[string]any {
 	iat := d.world.anchor.Unix()
-	c := map[string]any{"sub": sub, "role": role, "iat": iat, "exp": iat + 365*24*3600, "iss": d.world.slug + "-admin", "jti": d.seed.hex(16, "jti", sub, role)}
+	c := map[string]any{"sub": sub, "role": role, "iat": iat, "exp": iat + 365*24*3600, "iss": d.world.slug + "-admin", "jti": d.seed.core(d.world.tag, d.seed.hex(32, "jti", sub, role))}
 	if role == "admin" {
 		c["scope"] = "admin read write"
 	}
@@ -116,6 +116,7 @@ func isAdmin(c map[string]any) bool {
 // admin authorises a decoy admin request, writing the FastAPI-style error
 // itself when it fails.
 func (d *Decoys) admin(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	d = d.forClient(r)
 	if fromLoopback(r) {
 		return map[string]any{"sub": "internal", "role": "admin"}, true
 	}
@@ -206,6 +207,7 @@ func fields(r *http.Request, names ...string) (map[string]string, []verr) {
 // admin_users table: right credentials work, wrong ones fail, and the query
 // is injectable (' OR 1=1--, admin'--) exactly like the code it pretends to be.
 func (d *Decoys) login(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	d = d.forClient(r)
 	f, errs := fields(r, "username", "password")
 	if len(errs) > 0 {
 		invalid(w, errs...)
@@ -236,6 +238,7 @@ func (d *Decoys) login(w http.ResponseWriter, r *http.Request, _ map[string]stri
 
 func (d *Decoys) impersonate(u *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
+		d := d.forClient(r)
 		id, e, ok := d.gen.parseID(u, p[u.param])
 		if e != nil {
 			invalid(w, *e)
@@ -249,8 +252,8 @@ func (d *Decoys) impersonate(u *resource) func(http.ResponseWriter, *http.Reques
 	}
 }
 
-func (d *Decoys) config(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	wd := d.world
+func (d *Decoys) config(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	wd := d.forClient(r).world
 	writeJSON(w, http.StatusOK, map[string]any{
 		"PROJECT_NAME":                wd.title,
 		"ENVIRONMENT":                 "production",
@@ -278,8 +281,8 @@ func (d *Decoys) config(w http.ResponseWriter, _ *http.Request, _ map[string]str
 	})
 }
 
-func (d *Decoys) apiKeys(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	t := d.db.lookup("", "api_keys")
+func (d *Decoys) apiKeys(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	t := d.forClient(r).db.lookup("", "api_keys")
 	out := make([]any, 0, t.size)
 	for i := 0; i < t.size; i++ {
 		row := t.row(i)

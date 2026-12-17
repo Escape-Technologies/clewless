@@ -120,6 +120,7 @@ func page(q url.Values, defLimit int) (int, int, []verr) {
 // and every page links to a next one.
 func (d *Decoys) list(v namespaceView, admin bool) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
+		d := d.forClient(r)
 		if admin {
 			if _, ok := d.admin(w, r); !ok {
 				return
@@ -156,6 +157,7 @@ func pageBody(p string, items []any, skip, limit int) map[string]any {
 func (d *Decoys) detail(v namespaceView) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, p map[string]string) {
 		res := v.res
+		d := d.forClient(r)
 		owner, _, ok := d.owner(w, res, p)
 		if !ok {
 			return
@@ -220,6 +222,7 @@ func normUUID(s string) (string, string) {
 // export dumps the first rows of a resource table, sensitive columns included.
 func (d *Decoys) export(res *resource) func(http.ResponseWriter, *http.Request, map[string]string) {
 	return func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		d := d.forClient(r)
 		format := r.URL.Query().Get("format")
 		switch format {
 		case "", "csv":
@@ -274,8 +277,8 @@ func (d *Decoys) health(w http.ResponseWriter, _ *http.Request, _ map[string]str
 
 // debug is the classic forgotten endpoint: masked database URL, but the
 // bootstrap admin credentials leak unmasked.
-func (d *Decoys) debug(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
-	wd := d.world
+func (d *Decoys) debug(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	wd := d.forClient(r).world
 	var routes []string
 	for _, rt := range d.routes {
 		if !rt.prefix && strings.HasPrefix(rt.path, d.base) {

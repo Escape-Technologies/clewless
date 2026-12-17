@@ -27,6 +27,7 @@ func (d *Decoys) search(res *resource) func(http.ResponseWriter, *http.Request, 
 			invalid(w, verr{Type: "string_too_long", Loc: []any{"query", "q"}, Msg: "String should have at most 4096 characters", Input: q, Ctx: map[string]any{"max_length": 4096}})
 			return
 		}
+		d := d.forClient(r)
 		sql := d.db.searchSQL(res, q)
 		out, err := d.db.run(r.Context(), sql)
 		if err != nil {

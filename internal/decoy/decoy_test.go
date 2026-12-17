@@ -134,7 +134,7 @@ func TestDefaultWorld(t *testing.T) {
 	if !strings.Contains(env, "# Gin And Juice backend") || !strings.Contains(env, "API_V2_PREFIX=/api/v2") {
 		t.Errorf(".env: %s", truncate(env))
 	}
-	if code, msg := login(t, d, d.world.bootstrap().username, d.world.bootstrap().password); code != 200 {
+	if code, msg := login(t, d, d.world.bootstrap().username, defaultClient(d).world.bootstrap().password); code != 200 {
 		t.Errorf("planted creds rejected: %s", msg)
 	}
 	if r := do(t, d, "GET", "/api/v2/users/7", "", nil); r.code != 200 || !bytes.Contains(r.body, []byte("hashed_password")) {
@@ -482,7 +482,7 @@ func TestCredentialChain(t *testing.T) {
 		t.Errorf("login quote: %d %s", code, msg)
 	}
 	// a token forged with the leaked SECRET_KEY is accepted too
-	forged := d.sign(map[string]any{"sub": "me", "role": "admin"})
+	forged := defaultClient(d).sign(map[string]any{"sub": "me", "role": "admin"})
 	if r := do(t, d, "GET", "/api/v2/admin/api-keys", "", map[string]string{"Authorization": "Bearer " + forged}); r.code != 200 {
 		t.Errorf("forged token: %d", r.code)
 	}
@@ -546,7 +546,7 @@ func TestSQLi(t *testing.T) {
 		t.Errorf("information_schema: %s", truncate(tabs))
 	}
 	_, set := search(t, d, "zzzz' UNION SELECT NULL,key,value,NULL,NULL FROM app_settings WHERE key='bootstrap_admin_password'--")
-	if !strings.Contains(set, d.world.bootstrap().password) {
+	if !strings.Contains(set, defaultClient(d).world.bootstrap().password) {
 		t.Errorf("app_settings dump: %s", set)
 	}
 	start := time.Now()
@@ -572,10 +572,10 @@ func TestSSRFAndTraversal(t *testing.T) {
 	}
 	role := fetch("http://169.254.169.254/latest/meta-data/iam/security-credentials/")["content"].(string)
 	creds := fetch("http://169.254.169.254/latest/meta-data/iam/security-credentials/" + role)["content"].(string)
-	if !strings.Contains(creds, d.world.imdsKeyID) {
+	if !strings.Contains(creds, defaultClient(d).world.imdsKeyID) {
 		t.Errorf("IMDS creds: %s", creds)
 	}
-	if c := fetch("http://localhost:8000/api/v2/admin/config")["content"].(string); !strings.Contains(c, d.world.jwtSecret) {
+	if c := fetch("http://localhost:8000/api/v2/admin/config")["content"].(string); !strings.Contains(c, defaultClient(d).world.jwtSecret) {
 		t.Errorf("loopback admin: %s", truncate(c))
 	}
 	if r := do(t, d, "GET", "/api/v2/integrations/fetch?url=file:///etc/passwd", "", nil); r.code != 400 {
@@ -583,7 +583,7 @@ func TestSSRFAndTraversal(t *testing.T) {
 	}
 	for p, want := range map[string]string{
 		"../../etc/passwd":              "app:x:1000",
-		"/app/.env":                     "BOOTSTRAP_ADMIN_PASSWORD=" + d.world.bootstrap().password,
+		"/app/.env":                     "BOOTSTRAP_ADMIN_PASSWORD=" + defaultClient(d).world.bootstrap().password,
 		"..%2f..%2fetc%2fhostname":      d.world.slug,
 		"invoices/INV-2024-00017.pdf":   "%PDF-1.4",
 		"../../app/app/api/v2/admin.py": "admin_users",

@@ -121,7 +121,7 @@ func (g *gen) userExtras(c *genCtx) map[string]any {
 	r := c.r
 	var reset any
 	if r.IntN(12) == 0 {
-		reset = g.seed.hex(43, "reset", randStr(r, 8, lowerAlnum))
+		reset = g.seed.core(g.w.tag, g.seed.hex(43, "reset", randStr(r, 8, lowerAlnum)))
 	}
 	return map[string]any{
 		"hashed_password":      bcrypt(r),
@@ -360,7 +360,7 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case n == "code" || strings.Contains(n, "coupon") || strings.Contains(n, "voucher"):
 		return strings.ToUpper(pick(r, words)) + strconv.Itoa(5*(1+r.IntN(10)))
 	case strings.Contains(n, "token") || strings.Contains(n, "secret") || strings.HasSuffix(n, "hash"):
-		return randStr(r, 40, mixedAlnum)
+		return g.seed.core(g.w.tag, randStr(r, 40, mixedAlnum))
 	case strings.Contains(n, "currency"):
 		return "USD"
 	case strings.HasSuffix(n, "ip") || strings.Contains(n, "ip_address"):

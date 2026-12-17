@@ -41,6 +41,7 @@ func (d *Decoys) vulnRoutes() []*route {
 // internal targets get canned answers, everything else times out as if
 // egress were firewalled.
 func (d *Decoys) fetch(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	d = d.forClient(r)
 	var raw string
 	if r.Method == http.MethodPost {
 		f, errs := fields(r, "url")
@@ -280,7 +281,7 @@ func (d *Decoys) self(u *url.URL) (int, string, string) {
 	if err != nil {
 		return 404, "application/json", `{"detail":"Not Found"}`
 	}
-	req = req.WithContext(contextWith(req.Context()))
+	req = req.WithContext(contextWith(context.WithValue(req.Context(), viewKey{}, d)))
 	m := d.match(p)
 	switch {
 	case p == "/health" || p == "/":
@@ -377,6 +378,7 @@ func (d *Decoys) elastic(u *url.URL) (int, string, string) {
 // storage root like Python's os.path.join, so absolute paths and ../ escape
 // it, and URL-encoding is decoded twice like a sloppy unquote() would.
 func (d *Decoys) download(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	d = d.forClient(r)
 	vals, ok := r.URL.Query()["path"]
 	if !ok || len(vals) == 0 {
 		invalid(w, missing("query", "path"))
