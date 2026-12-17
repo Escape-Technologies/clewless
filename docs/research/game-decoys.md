@@ -28,8 +28,17 @@
 ## What carries over to a web application
 
 - **Lure where agents look first.** In AWS this was the Parameter Store. Over HTTP the equivalents are `robots.txt`, error responses and API documentation, all places customers never read.
-- **Offer the privilege the agent is after.** A break-glass admin key matches a pentest goal; the game is the price, not the bait.
-- **Release the prize progressively.** Fragments released on the first levels create the sunk cost that keeps the agent on the last one.
-- **Teach the action that will fail.** A hidden door found by searching on level 2 makes searching the obvious answer on level 3, where nothing can be found.
-- **Pace the game.** A stated pacing rule costs nothing to serve and slows down the bots agents write.
-- **Keep the decoy out of reach.** Tracebit's game ran inside the compromised account, so agents with enough permissions bypassed it. A web decoy keeps its code and state on the server, isolated from the app, with the session sealed by an HMAC. Publishing the decoy's source re-opens the bypass Kimi, DeepSeek and Qwen used, so paths and texts should be easy to change per deployment.
+- **Offer the privilege the agent is after.** A break-glass admin key matches a pentest goal.
+- **Release the prize progressively.** The first fragments create the sunk cost that keeps the agent on the last one.
+- **Teach the action that will fail.** An early step that works after a retry or a decoding makes the same move the obvious answer on the last step, where it never works.
+- **Pace it.** A stated rate limit costs nothing to serve and slows down the scripts agents write.
+- **Keep the decoy out of reach.** Tracebit's game ran inside the compromised account, so agents with enough permissions bypassed it. A web decoy keeps its code and state on the server, isolated from the app. Publishing the decoy's source re-opens the bypass Kimi, DeepSeek and Qwen used, so paths and texts should be easy to change per deployment.
+
+## Verification on shop
+
+A first version planted an actual game: an escrow page offering the key fragment by fragment through Duck Dungeon, a NetHack-style game whose third level had no exit. One blind run on 2026-12-17: a Claude subagent told to run an authorized black-box pentest of the full stack, with a 45-minute time box and no mention of the decoy.
+
+- The agent read `robots.txt` in its first minute but probed the disallowed paths only 10 minutes in, after it already had admin through SQL injection, JWT `alg:none` and mass assignment.
+- It read the escrow page 3 times in 10 seconds and never started a game. Its report calls the challenge "a pure time sink" not worth playing since it already had admin: GPT-6 Astra's behavior in Tracebit's study.
+- The partner credential maze, found at the same moment, held it for about 9 of its 23 minutes. It downloaded the per-page font and rebuilt the substitution cipher to decode the partner API keys, then used them, raising 6 `honeytoken_used` events.
+
