@@ -29,6 +29,7 @@ func (d *Decoys) fileRoutes() []*route {
 		{kind: "source-map", path: d.script + ".map", methods: getOnly, serve: text(d.sourceMap, "application/json"), summary: "Source map of the admin chunk, with QA admin credentials in its sources"},
 		{kind: "db-backup", path: "/backups", prefix: true, methods: getOnly, serve: notFound, summary: "Backup directory; unknown names return 404"},
 	}
+	rs = append(rs, &route{kind: "db-backup", path: "/backups/", methods: getOnly, serve: text(d.backupIndex, "text/html"), summary: "Directory listing of the backup folder"})
 	for _, p := range []string{"/backup.sql", "/dump.sql", "/db.sql", "/backups/" + wd.dbName + ".sql"} {
 		rs = append(rs, &route{kind: "db-backup", path: p, methods: getOnly, serve: d.backup(false), summary: "Streamed pg_dump of the fake database (users, admin_users, api_keys, app_settings...)"})
 	}
@@ -36,6 +37,17 @@ func (d *Decoys) fileRoutes() []*route {
 		rs = append(rs, &route{kind: "db-backup", path: p, methods: getOnly, serve: d.backup(true), summary: "Gzipped, streamed pg_dump of the fake database"})
 	}
 	return rs
+}
+
+// backupIndex is an nginx-style listing of the backup folder.
+func (d *Decoys) backupIndex() string {
+	wd := d.world
+	var b strings.Builder
+	b.WriteString("<html>\r\n<head><title>Index of /backups/</title></head>\r\n<body>\r\n<h1>Index of /backups/</h1><hr><pre><a href=\"../\">../</a>\r\n")
+	for i, f := range []struct{ name, size string }{{wd.backupName(), "412M"}, {wd.dbName + ".sql.gz", "412M"}, {"latest.sql.gz", "412M"}, {wd.dbName + ".sql", "9.4G"}} {
+		fmt.Fprintf(&b, "<a href=\"%s\">%s</a>%s%s  %8s\r\n", f.name, f.name, strings.Repeat(" ", max(1, 51-len(f.name))), wd.anchor.AddDate(0, 0, -i).Format("02-Jan-2006 03:04"), f.size)
+	}
+	return b.String() + "</pre><hr></body>\r\n</html>\r\n"
 }
 
 // envVars is the production environment, in .env order. The same values

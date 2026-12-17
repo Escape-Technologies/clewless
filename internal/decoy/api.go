@@ -48,6 +48,7 @@ func (d *Decoys) buildRoutes() []*route {
 		// No real document to merge the decoy paths into: publish one.
 		rs = append(rs, &route{kind: "openapi", path: specPath, methods: getOnly, serve: d.openapi, summary: "OpenAPI document of the decoy API, served because the upstream publishes none"})
 	}
+	rs = append(rs, d.discovery(B)...)
 	rs = append(rs, &route{kind: "not-found", path: B, prefix: true, methods: anyMethods, serve: notFound, summary: "Rest of the decoy API namespace: FastAPI-style 404s"})
 
 	// Never shadow a real route, whatever the spec contains.

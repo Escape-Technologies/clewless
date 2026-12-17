@@ -125,6 +125,11 @@ func (d *Decoys) scale(base []*route) []*route {
 			}
 		}
 		if i > 0 && len(out) > before {
+			for _, rt := range d.discovery(ns) {
+				if !d.shadows(rt) {
+					out = append(out, rt)
+				}
+			}
 			out = append(out, &route{kind: "not-found", path: ns, prefix: true, methods: anyMethods, serve: notFound, summary: "Rest of a generated decoy namespace: FastAPI-style 404s"})
 		}
 	}

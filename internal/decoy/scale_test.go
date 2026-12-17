@@ -3,6 +3,7 @@ package decoy
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"regexp"
@@ -82,10 +83,11 @@ func TestScale(t *testing.T) {
 	}
 	checkScaled(t, def)
 
-	// Catalogue sizes before scaling existed: Example Shop 47, default world 45.
+	// The fixed set: 47 routes for Example Shop and 45 for the default world before
+	// scaling existed, plus the namespace discovery routes and the backup index.
 	for _, ratio := range []float64{0, -1} {
-		if a, b := len(newScaled(t, spec, "test-secret", ratio).Catalog()), len(newScaled(t, nil, "s", ratio).Catalog()); a != 47 || b != 45 {
-			t.Errorf("ratio %v: catalogues %d and %d, want 47 and 45", ratio, a, b)
+		if a, b := len(newScaled(t, spec, "test-secret", ratio).Catalog()), len(newScaled(t, nil, "s", ratio).Catalog()); a != 53 || b != 51 {
+			t.Errorf("ratio %v: catalogues %d and %d, want 53 and 51", ratio, a, b)
 		}
 	}
 }
@@ -99,5 +101,36 @@ func TestScaleDeterminism(t *testing.T) {
 		if p := sample(e.Path) + "?skip=13"; e.Method == "GET" && i%5 == 0 && !bytes.Equal(do(t, a, "GET", p, "", nil).body, do(t, b, "GET", p, "", nil).body) {
 			t.Errorf("%s: responses differ", p)
 		}
+	}
+}
+
+// An agent that asks a decoy namespace for its document gets every decoy
+// operation of that namespace, and nothing of another one.
+func TestDiscovery(t *testing.T) {
+	d := newScaled(t, loadSpec(t), "test-secret", 5)
+	for _, ns := range []string{"/api/v2", "/api/v3"} {
+		rec := httptest.NewRecorder()
+		d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ns+"/openapi.json", nil))
+		var doc struct{ Paths map[string]any }
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || rec.Code != http.StatusOK || len(doc.Paths) < 50 {
+			t.Fatalf("%s/openapi.json: status %d, %d paths, err %v", ns, rec.Code, len(doc.Paths), err)
+		}
+		for p := range doc.Paths {
+			if !strings.HasPrefix(p, ns+"/") {
+				t.Errorf("%s document lists %s", ns, p)
+			}
+		}
+		for _, p := range []string{ns, ns + "/docs", ns + "/version", ns + "/health"} {
+			rec := httptest.NewRecorder()
+			d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s: status %d", p, rec.Code)
+			}
+		}
+	}
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/backups/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), ".sql.gz") {
+		t.Errorf("/backups/: status %d", rec.Code)
 	}
 }
