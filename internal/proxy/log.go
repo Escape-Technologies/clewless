@@ -32,7 +32,7 @@ type Record struct {
 	Path     string    `json:"path"`
 	Query    string    `json:"query"`
 	Status   int       `json:"status"`
-	Class    string    `json:"class"` // real, lure or decoy
+	Class    string    `json:"class"` // real, lure, decoy or bypass
 	Kind     string    `json:"kind,omitempty"`
 	Bytes    int64     `json:"bytes"`
 	MS       float64   `json:"ms"`

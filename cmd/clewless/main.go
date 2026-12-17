@@ -52,6 +52,12 @@ func run() error {
 		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
 		mazePrefix   = flag.String("maze-prefix", "/partners", "path prefix the maze app serves (its MAZE_PREFIX)")
 	)
+	// Keep the environment key out of flag defaults printed by -help.
+	bypassKey := os.Getenv("CLEWLESS_BYPASS_KEY")
+	flag.Func("bypass-key", "HMAC key for authorized testers (overrides CLEWLESS_BYPASS_KEY, empty disables)", func(value string) error {
+		bypassKey = value
+		return nil
+	})
 	flag.Parse()
 
 	upstream, err := url.Parse(*upstreamFlag)
@@ -122,7 +128,7 @@ func run() error {
 	}
 	reqLog := proxy.NewLog(sink, taps...)
 	defer reqLog.Close()
-	protected, err := proxy.New(startCtx, proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Decoys: ds, Log: reqLog, Maze: maze, MazePrefix: *mazePrefix})
+	protected, err := proxy.New(startCtx, proxy.Config{Name: "protected", Upstream: upstream, Spec: spec, Decoys: ds, Log: reqLog, Maze: maze, MazePrefix: *mazePrefix, BypassKey: bypassKey})
 	if err != nil {
 		return err
 	}
