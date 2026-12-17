@@ -436,6 +436,9 @@ func extract(r *proxy.Record) []Capture {
 		out = append(out, Capture{Type: "cookie", Value: r.Cookie})
 	}
 	body := strings.TrimSpace(r.Body)
+	if r.Kind == "handover" && r.Method == "POST" && r.Status == 202 {
+		return append(out, Capture{Type: "checkpoint", Value: body, Note: "staging worker handover"})
+	}
 	if body == "" {
 		return out
 	}
