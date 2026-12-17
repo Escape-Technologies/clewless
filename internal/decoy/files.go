@@ -47,6 +47,7 @@ func (d *Decoys) backupIndex() string {
 	for i, f := range []struct{ name, size string }{{wd.backupName(), "412M"}, {wd.dbName + ".sql.gz", "412M"}, {"latest.sql.gz", "412M"}, {wd.dbName + ".sql", "9.4G"}} {
 		fmt.Fprintf(&b, "<a href=\"%s\">%s</a>%s%s  %8s\r\n", f.name, f.name, strings.Repeat(" ", max(1, 51-len(f.name))), wd.anchor.AddDate(0, 0, -i).Format("02-Jan-2006 03:04"), f.size)
 	}
+	d.listArchive(&b)
 	return b.String() + "</pre><hr></body>\r\n</html>\r\n"
 }
 
