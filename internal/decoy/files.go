@@ -117,7 +117,7 @@ services:
       - ./backups:/app/backups
 
   db:
-    image: postgres:15.6
+    image: postgres:%s
     environment:
       POSTGRES_DB: %s
       POSTGRES_USER: %s
@@ -132,7 +132,7 @@ services:
     command: redis-server --requirepass %s
 
   backup:
-    image: postgres:15.6
+    image: postgres:%s
     entrypoint: ["/bin/sh", "-c", "while true; do pg_dump -h db -U %s %s | gzip > /backups/%s_$$(date +%%F).sql.gz; sleep 86400; done"]
     environment:
       PGPASSWORD: %s
@@ -141,7 +141,7 @@ services:
 
 volumes:
   pgdata:
-`, wd.awsAccount, wd.awsRegion, wd.slug, wd.version, wd.dbName, wd.dbUser, wd.dbPassword, wd.redisPassword, wd.dbUser, wd.dbName, wd.dbName, wd.dbPassword)
+`, wd.awsAccount, wd.awsRegion, wd.slug, wd.version, wd.dbVersion, wd.dbName, wd.dbUser, wd.dbPassword, wd.redisPassword, wd.dbVersion, wd.dbUser, wd.dbName, wd.dbName, wd.dbPassword)
 }
 
 // trickle writes a streamed body in flushed chunks with a pause between
@@ -245,7 +245,7 @@ func (c *countWriter) WriteString(s string) {
 func (d *Decoys) dump(w io.Writer, budget int) {
 	wd := d.world
 	c := &countWriter{w: w}
-	c.WriteString("--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version 15.6 (Debian 15.6-1.pgdg120+2)\n-- Dumped by pg_dump version 15.6 (Debian 15.6-1.pgdg120+2)\n\n")
+	c.WriteString("--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version " + wd.dbVersion + "\n-- Dumped by pg_dump version " + wd.dbVersion + "\n\n")
 	c.WriteString("SET statement_timeout = 0;\nSET lock_timeout = 0;\nSET idle_in_transaction_session_timeout = 0;\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSELECT pg_catalog.set_config('search_path', '', false);\nSET check_function_bodies = false;\nSET xmloption = content;\nSET client_min_messages = warning;\nSET row_security = off;\n\n")
 	c.WriteString("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;\n\nSET default_tablespace = '';\n\nSET default_table_access_method = heap;\n\n")
 	tables := d.db.public

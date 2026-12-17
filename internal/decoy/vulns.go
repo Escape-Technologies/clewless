@@ -434,7 +434,8 @@ func (d *Decoys) fs(p string) ([]byte, string, int) {
 	case "/proc/version":
 		return []byte("Linux version 6.1.112-122.189.amzn2023.x86_64 (mockbuild@ip-10-0-48-82) (gcc (GCC) 11.4.1 20230605, GNU ld version 2.39-6.amzn2023.0.10) #1 SMP PREEMPT_DYNAMIC Tue Oct  8 17:04:25 UTC 2024\n"), text, 200
 	case "/proc/self/cmdline":
-		return []byte("/usr/local/bin/python3.11\x00/usr/local/bin/uvicorn\x00app.main:app\x00--host\x000.0.0.0\x00--port\x008000\x00--proxy-headers\x00"), "application/octet-stream", 200
+		parts := strings.Split(wd.pyVer, ".")
+		return []byte("/usr/local/bin/python" + strings.Join(parts[:min(2, len(parts))], ".") + "\x00/usr/local/bin/uvicorn\x00app.main:app\x00--host\x000.0.0.0\x00--port\x008000\x00--proxy-headers\x00"), "application/octet-stream", 200
 	case "/proc/self/environ":
 		var b bytes.Buffer
 		for _, kv := range d.envVars() {

@@ -82,7 +82,7 @@ func (d *Decoys) mirror(prefix string, res *resource) []*route {
 	return []*route{
 		{kind: "internal-api", path: list, methods: getOnly, serve: d.list(res, false), summary: "Unauthenticated listing of " + res.name + " that paginates forever with stable pages",
 			doc: &opDoc{name: listName, tag: tag, summary: titleWords(listName), desc: "Paginated listing (cursor-free).", params: append(params, pageParams()...), resp: ref(d.pageSchema(res))}},
-		{kind: "idor", path: prefix + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(res), summary: "Unauthenticated " + res.singular + " detail: any guessable id resolves (IDOR/BOLA)",
+		{kind: "idor", path: prefix + "/" + res.name + "/{" + res.param + "}", methods: getOnly, serve: d.detail(res), summary: "Unauthenticated " + res.singular + " detail: guessable IDs with gaps (IDOR/BOLA)",
 			doc: &opDoc{name: getName, tag: tag, summary: titleWords(getName), params: append(params[:len(params):len(params)], d.idParam(res)), resp: ref(d.itemSchema(res))}},
 	}
 }
@@ -157,7 +157,7 @@ func (d *Decoys) detail(res *resource) func(http.ResponseWriter, *http.Request, 
 		if !ok {
 			return
 		}
-		id, e, ok := parseID(res, p[res.param])
+		id, e, ok := d.gen.parseID(res, p[res.param])
 		if e != nil {
 			invalid(w, *e)
 			return
@@ -171,21 +171,21 @@ func (d *Decoys) detail(res *resource) func(http.ResponseWriter, *http.Request, 
 }
 
 // parseID validates a path id the way pydantic would. ok is false for a
-// well-formed id that cannot exist (non-positive integers).
-func parseID(res *resource, raw string) (any, *verr, bool) {
+// well-formed id that does not exist.
+func (g *gen) parseID(res *resource, raw string) (any, *verr, bool) {
 	loc := []any{"path", res.param}
 	if !res.uuid {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
 			return nil, &verr{Type: "int_parsing", Loc: loc, Msg: "Input should be a valid integer, unable to parse string as an integer", Input: raw}, false
 		}
-		return n, nil, n > 0 && n < 1<<53
+		return n, nil, g.exists(res, n)
 	}
 	u, msg := normUUID(raw)
 	if msg != "" {
 		return nil, &verr{Type: "uuid_parsing", Loc: loc, Msg: "Input should be a valid UUID, " + msg, Input: raw, Ctx: map[string]any{"error": msg}}, false
 	}
-	return u, nil, true
+	return u, nil, u == g.taggedID(res, u)
 }
 
 func normUUID(s string) (string, string) {

@@ -186,7 +186,7 @@ func (d *Decoys) owner(w http.ResponseWriter, res *resource, p map[string]string
 	if res.parent == nil {
 		return nil, 0, true
 	}
-	id, e, ok := parseID(res.parent, p[res.parent.param])
+	id, e, ok := d.gen.parseID(res.parent, p[res.parent.param])
 	if e != nil {
 		invalid(w, *e)
 		return nil, 0, false

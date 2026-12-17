@@ -516,7 +516,7 @@ func TestSQLi(t *testing.T) {
 		{"x' # '", `syntax error at or near \"#\"`, 500},
 		{"' UNION SELECT 1,2--", "each UNION query must have the same number of columns", 500},
 		{"' ORDER BY 9--", "ORDER BY position 9 is not in select list", 500},
-		{"' AND 1=CAST(version() AS int)--", "invalid input syntax for type integer: \\\"PostgreSQL 15.6", 500},
+		{"' AND 1=CAST(version() AS int)--", "invalid input syntax for type integer: \\\"PostgreSQL 16.14", 500},
 		{"' UNION SELECT 1,'a',NULL,NULL,NULL FROM nosuch--", `relation \"nosuch\" does not exist`, 500},
 		{"'; DROP TABLE users--", "read-only transaction", 500},
 	}

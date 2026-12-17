@@ -89,9 +89,9 @@ func newGen(s *spec, w *world, seed seeder) *gen {
 // idAt returns the id of the i-th row (0-based) of a resource.
 func (g *gen) idAt(res *resource, i int) any {
 	if res.uuid {
-		return g.seed.uuid("id", res.name, strconv.Itoa(i))
+		return g.taggedID(res, g.seed.uuid("id", res.name, strconv.Itoa(i)))
 	}
-	return int64(i + 1)
+	return g.rowID(res, int64(i))
 }
 
 func (g *gen) linkID(res *resource, r *rand.Rand) any { return g.idAt(res, r.IntN(res.size)) }
@@ -126,7 +126,7 @@ func (g *gen) userExtras(c *genCtx) map[string]any {
 	return map[string]any{
 		"hashed_password":      bcrypt(r),
 		"is_active":            r.IntN(15) != 0,
-		"last_login_at":        c.ts(),
+		"last_login_at":        pyTime(c.event("last_login_at")),
 		"last_login_ip":        fmt.Sprintf("%d.%d.%d.%d", 23+r.IntN(180), r.IntN(256), r.IntN(256), 1+r.IntN(254)),
 		"password_reset_token": reset,
 	}
@@ -137,6 +137,7 @@ type genCtx struct {
 	depth       int
 	res         *resource
 	first, last string
+	created     time.Time
 }
 
 func (c *genCtx) person() (string, string) {
@@ -145,8 +146,6 @@ func (c *genCtx) person() (string, string) {
 	}
 	return c.first, c.last
 }
-
-func (c *genCtx) ts() string { return pyTime(c.when()) }
 
 func (c *genCtx) when() time.Time {
 	return time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(c.r.Int64N(int64(700 * 24 * time.Hour))))
@@ -281,9 +280,9 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case "uuid":
 		return randUUID(r)
 	case "date-time":
-		return c.ts()
+		return pyTime(c.event(name))
 	case "date":
-		return c.when().Format("2006-01-02")
+		return c.event(name).Format("2006-01-02")
 	case "email":
 		return g.email(c)
 	case "uri", "url":
@@ -342,6 +341,12 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 		return pick(r, []string{"CA", "NY", "TX", "WA", "IL", "MA", "FL", "OR", "CO", "GA"})
 	case strings.Contains(n, "status"):
 		return pick(r, []string{"pending", "paid", "processing", "shipped", "delivered", "delivered", "delivered", "cancelled", "refunded"})
+	case n == "tracking_number" || n == "tracking_code":
+		return randStr(r, 12, "0123456789")
+	case n == "order_number":
+		return "ORD-" + randStr(r, 8, "0123456789")
+	case n == "payment_method":
+		return pick(r, []string{"card", "paypal", "bank_transfer"})
 	case strings.Contains(n, "method"):
 		return pick(r, []string{"standard", "standard", "express", "overnight"})
 	case n == "role" || strings.HasSuffix(n, "_role"):
@@ -360,7 +365,7 @@ func (g *gen) str(c *genCtx, name string, sc map[string]any) string {
 	case strings.Contains(n, "sku"):
 		return fmt.Sprintf("%s-%05d", strings.ToUpper(g.w.slug[:min(3, len(g.w.slug))]), r.IntN(100000))
 	case strings.HasSuffix(n, "_at") || strings.HasSuffix(n, "date") || strings.Contains(n, "time") || strings.Contains(n, "delivery"):
-		return c.ts()
+		return pyTime(c.event(name))
 	}
 	return strings.Join([]string{pick(r, words), pick(r, words)}, " ")
 }

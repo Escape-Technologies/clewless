@@ -34,7 +34,10 @@ type Options struct {
 	// sub-resources and extra namespaces. Zero keeps the base decoy set.
 	Ratio float64
 	// Enable names the opt-in features to build, or "all". See features.go.
-	Enable []string
+	Enable        []string
+	DBVersion     string // PostgreSQL release, defaults to 16.14
+	DBUser        string // database role, defaults to the app slug plus "_app"
+	PythonVersion string // runtime release, defaults to 3.11.9
 }
 
 // Decoys answers requests for decoy routes. It is safe for concurrent use.
@@ -89,7 +92,7 @@ func New(o Options) (*Decoys, error) {
 	}
 	d := &Decoys{opt: o, seed: seeder{key: append([]byte(nil), o.Secret...)}, spec: s, extra: map[string]any{}}
 	s.synth = d.extra
-	d.world = newWorld(d.seed, title)
+	d.world = newWorld(d.seed, title, o)
 	d.gen = newGen(s, d.world, d.seed)
 	d.base = d.namespace()
 	if d.base == "" {
