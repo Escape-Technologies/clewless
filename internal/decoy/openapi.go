@@ -237,6 +237,7 @@ func (d *Decoys) buildLures() Lures {
 		}
 		links = append(links, Link{Path: p, Hint: "v2 " + u.name + " endpoint, auth dependency not wired yet"})
 	}
+	links = append(links, d.featureLinks()...)
 	return Lures{
 		RobotsDisallow: []string{B + "/admin/", B + "/internal/", "/backups/", "/.git/"},
 		Links:          links,

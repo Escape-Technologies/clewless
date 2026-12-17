@@ -47,6 +47,7 @@ func run() error {
 		maxDelay     = flag.Duration("decoy-max-delay", 6*time.Second, "maximum decoy response delay")
 		ratio        = flag.Float64("decoy-ratio", 5, "grow the fake API to at least this many fake operations per real one (floor 150, ceiling 5000); 0 = base decoy set only")
 		bombGiB      = flag.Int64("bomb-gib", 0, "serve the fake database backups as decompression bombs expanding to this many GiB (0 = off); meant to crash whoever unpacks them, so enable only where that is acceptable")
+		enable       = flag.String("enable", "", "comma-separated opt-in decoy features to turn on, or \"all\"; these go beyond passive decoys (text addressed to the attacking agent, for example)")
 		uiListen     = flag.String("ui-listen", "127.0.0.1:8090", "dashboard listener address; empty disables it (keep it on loopback)")
 		mazeFlag     = flag.String("maze", "", "optional maze app URL, e.g. http://127.0.0.1:8200, served on the protected listener under -maze-prefix")
 		mazePrefix   = flag.String("maze-prefix", "/partners", "path prefix the maze app serves (its MAZE_PREFIX)")
@@ -87,7 +88,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load spec: %w", err)
 	}
-	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Name: appName(upstream.Hostname())})
+	d, err := decoy.New(decoy.Options{Spec: clone(spec), Secret: []byte(*secret), MinDelay: *minDelay, MaxDelay: *maxDelay, Bomb: *bombGiB << 30, Ratio: *ratio, Enable: strings.FieldsFunc(*enable, func(r rune) bool { return r == ',' || r == ' ' }), Name: appName(upstream.Hostname())})
 	if err != nil {
 		return fmt.Errorf("decoys: %w", err)
 	}

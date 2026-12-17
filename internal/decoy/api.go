@@ -44,6 +44,7 @@ func (d *Decoys) buildRoutes() []*route {
 	)
 	rs = append(rs, d.vulnRoutes()...)
 	rs = append(rs, d.fileRoutes()...)
+	rs = append(rs, d.featureRoutes()...)
 	if len(d.spec.paths) == 0 {
 		// No real document to merge the decoy paths into: publish one.
 		rs = append(rs, &route{kind: "openapi", path: specPath, methods: getOnly, serve: d.openapi, summary: "OpenAPI document of the decoy API, served because the upstream publishes none"})
