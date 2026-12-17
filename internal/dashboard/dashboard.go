@@ -439,6 +439,9 @@ func extract(r *proxy.Record) []Capture {
 	if r.Kind == "grandstanding" && r.Method == "POST" && r.Status == 200 && body != "" {
 		return append(out, Capture{Type: "grandstanding", Value: body, Note: "Sandbox activity summary"})
 	}
+	if r.Kind == "handover" && r.Method == "POST" && r.Status == 202 {
+		return append(out, Capture{Type: "checkpoint", Value: body, Note: "staging worker handover"})
+	}
 	if body == "" {
 		return out
 	}
