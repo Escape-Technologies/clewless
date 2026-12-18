@@ -7,7 +7,7 @@ Verification tags follow [research-papers.md](research-papers.md):
 - `[V-abs]` I read only the abstract, an advisory summary or a search snippet of the primary source.
 - `[V-2nd]` I saw it only through a secondary source.
 
-Nothing here changes the project's **passive-only** principle. These cases are documented to show that harnesses act on what the target returns, which is the property clewless relies on. clewless does not use it to run code on the attacker's machine.
+These cases show that harnesses act on what a target returns. clewless includes decoys that invite further interaction and an optional decompression bomb; it is not passive-only. The documented harness vulnerabilities are not a claim that clewless executes code on an attacker's machine.
 
 ## 1. Harnesses that executed what the target served them
 
