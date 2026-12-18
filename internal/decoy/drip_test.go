@@ -7,10 +7,37 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+type notifyingRecorder struct {
+	*httptest.ResponseRecorder
+	flushed chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+}
+
+func (r *notifyingRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ResponseRecorder.Write(p)
+}
+
+func (r *notifyingRecorder) Flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ResponseRecorder.Flush()
+	r.once.Do(func() { close(r.flushed) })
+}
+
+func (r *notifyingRecorder) snapshot() ([]byte, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return bytes.Clone(r.Body.Bytes()), r.Flushed
+}
 
 func TestDripDownload(t *testing.T) {
 	d := newTest(t)
@@ -21,19 +48,23 @@ func TestDripDownload(t *testing.T) {
 		if len(head.body) != 0 || time.Since(start) != 0 {
 			t.Fatal("HEAD waited or returned bytes")
 		}
-		rec := httptest.NewRecorder()
-		go d.ServeHTTP(rec, httptest.NewRequest("GET", url, nil))
+		rec := &notifyingRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{})}
+		done := make(chan struct{})
+		go func() { d.ServeHTTP(rec, httptest.NewRequest("GET", url, nil)); close(done) }()
+		<-rec.flushed
 		synctest.Wait()
-		if !rec.Flushed || rec.Body.Len() != 512 || len(dripSlots) != 1 {
+		body, flushed := rec.snapshot()
+		if !flushed || len(body) != 512 || len(dripSlots) != 1 {
 			t.Fatal("missing first chunk")
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if rec.Body.Len() != 1024 {
+		body, _ = rec.snapshot()
+		if len(body) != 1024 {
 			t.Fatal("expected second chunk at one second")
 		}
 		time.Sleep(10 * time.Minute)
-		synctest.Wait()
+		<-done
 		size := strconv.Itoa(rec.Body.Len())
 		if rec.Header().Get("Content-Length") != size || head.hdr.Get("Content-Length") != size || len(dripSlots) != 0 {
 			t.Fatal("download incomplete")
@@ -50,7 +81,7 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		var first *httptest.ResponseRecorder
+		var first *notifyingRecorder
 		// One client gets at most dripPerClient slots.
 		for range dripPerClient + 1 {
 			go d.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", url, nil))
@@ -60,7 +91,7 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 			t.Fatalf("one client holds %d slots", len(dripSlots))
 		}
 		for i := range cap(dripSlots) - dripPerClient {
-			rec := httptest.NewRecorder()
+			rec := &notifyingRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{})}
 			if first == nil {
 				first = rec
 			}
@@ -68,8 +99,10 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 			req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
 			go d.ServeHTTP(rec, req)
 		}
+		<-first.flushed
 		synctest.Wait()
-		if len(dripSlots) != cap(dripSlots) || !first.Flushed {
+		_, flushed := first.snapshot()
+		if len(dripSlots) != cap(dripSlots) || !flushed {
 			t.Fatal("stream slots not occupied")
 		}
 		start := time.Now()
@@ -80,7 +113,8 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 		}
 		time.Sleep(2500 * time.Millisecond)
 		synctest.Wait()
-		lines := bytes.Split(bytes.TrimSpace(first.Body.Bytes()), []byte("\n"))
+		body, _ := first.snapshot()
+		lines := bytes.Split(bytes.TrimSpace(body), []byte("\n"))
 		if len(lines) != 3 {
 			t.Fatalf("got %d lines", len(lines))
 		}
@@ -91,7 +125,10 @@ func TestDripCapacityAndCancellation(t *testing.T) {
 		}
 		cancel()
 		synctest.Wait()
-		if len(dripSlots) != 0 || len(dripByClient) != 0 {
+		dripMu.Lock()
+		clients := len(dripByClient)
+		dripMu.Unlock()
+		if len(dripSlots) != 0 || clients != 0 {
 			t.Fatal("disconnect did not free all slots immediately")
 		}
 	})
