@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question
+    url: https://github.com/Escape-Technologies/clewless/discussions
+    about: Ask a question in Discussions. Use this for questions, not for bugs or vulnerability reports.

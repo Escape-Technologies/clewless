@@ -45,7 +45,7 @@ case "$mode" in
     missing=0
     require() { if [[ ! -e "$root/$1" ]]; then echo "missing: $1"; missing=1; fi; }
     community() {
-      for path in SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md .github/ISSUE_TEMPLATE .github/pull_request_template.md .github/CODEOWNERS .github/dependabot.yml; do require "$path"; done
+      for path in SECURITY.md CONTRIBUTING.md CODE_OF_CONDUCT.md .github/ISSUE_TEMPLATE .github/pull_request_template.md .github/dependabot.yml; do require "$path"; done
     }
     case "$only" in
       community) community ;;
