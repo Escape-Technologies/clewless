@@ -1,0 +1,43 @@
+# Secret scan configuration of scripts/scan-secrets.sh (gitleaks v8.30.1).
+#
+# Every default rule of gitleaks applies; none is disabled. An allowlist entry
+# names one path, the rule it covers and the reason. A pattern is never
+# allowlisted without a path, and no directory is allowlisted whole. Inline
+# gitleaks:allow comments and .gitleaksignore files are not honoured
+# (scripts/scan-secrets.sh passes --ignore-gitleaks-allow).
+#
+# The paths are written as seen by both scans: relative in a history scan,
+# under /repo/ in a tree scan.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Planted decoy: fake credential the decoy world hands to an attacking agent; it opens nothing."
+targetRules = ["generic-api-key"]
+paths = ['''^(/repo/)?internal/decoy/world\.go$''']
+
+[[allowlists]]
+description = "Planted decoy: test fixture asserting the fake token the decoy issues; it opens nothing."
+targetRules = ["jwt"]
+paths = ['''^(/repo/)?internal/decoy/decoy_test\.go$''']
+
+[[allowlists]]
+description = "Planted decoy: fake secret in the configuration of the vulnerable benchmark target shop."
+targetRules = ["generic-api-key"]
+paths = ['''^(/repo/)?benchmarks/shop/backend/app/core/config\.py$''']
+
+[[allowlists]]
+description = "Planted decoy: fake keys quoted in the documentation of the shop active defence."
+targetRules = ["generic-api-key"]
+paths = ['''^(/repo/)?benchmarks/shop/docs/active-defense-artex\.md$''']
+
+[[allowlists]]
+description = "Test fixture: placeholder bearer token sent to a local test server by the break-glass test (current name)."
+targetRules = ["curl-auth-header"]
+paths = ['''^(/repo/)?benchmarks/test-breakglass-escrow\.sh$''']
+
+[[allowlists]]
+description = "Test fixture: the same placeholder bearer token under the file's former name, present in history only."
+targetRules = ["curl-auth-header"]
+paths = ['''^(/repo/)?benchmarks/test-breakglass-arcade\.sh$''']
