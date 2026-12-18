@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Command clewless runs the deception reverse proxy in front of one upstream
 // application: a protected listener that serves decoys and lures, and an
 // optional baseline listener that is a pure passthrough with the same logging,

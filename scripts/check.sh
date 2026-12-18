@@ -17,6 +17,9 @@ if git rev-parse -q --verify origin/main >/dev/null; then
   scripts/check-authors.sh origin/main..HEAD
 fi
 
+echo "==> scripts/check-spdx.sh"
+scripts/check-spdx.sh
+
 echo "==> scripts/check-numbers.sh --self-test"
 scripts/check-numbers.sh --self-test
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package dashboard is the clewless operator view: it aggregates request log
 // records in memory and serves one page that polls a JSON snapshot, showing
 // where clients went through the decoys (the pebbles they left behind).

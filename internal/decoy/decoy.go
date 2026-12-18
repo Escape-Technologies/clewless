@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package decoy serves deception routes derived from an upstream app's OpenAPI
 // document: a fake sibling API with endless data, fake sensitive files, a
 // credential chain and fake vulnerabilities whose proof is the data they return.

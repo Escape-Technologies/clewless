@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 // Package proxy is the clewless reverse proxy: it forwards real traffic to one
 // upstream application, lets a decoy implementation (and optionally a separate
 // maze app) answer requests for paths the upstream does not have, advertises
