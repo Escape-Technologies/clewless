@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+<title id="t">clewless</title>
+<style>.w{stroke:#14181F}.c{fill:#14181F}@media (prefers-color-scheme:dark){.w{stroke:#E6E8EB}.c{fill:#E6E8EB}}</style>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path class="w" stroke-width="9" d="M21.75 99.53A110 110 0 1 1 21.75 156.47M104.71 214.93A90 90 0 1 1 151.29 214.93M195.29 147.29A70 70 0 1 1 195.29 108.71M142.62 80.18A50 50 0 1 1 113.38 80.18M98.29 132.18A30 30 0 1 1 109.53 151.64M70.15 59.06L57.29 43.74M196.94 70.15L212.26 57.29M205.94 173.00L223.26 183.00M62.22 151.94L43.43 158.78M104.06 62.22L97.22 43.43M103.00 171.30L93.00 188.62M82.68 106.87L64.56 98.42M150.98 147.28L166.30 160.14M153.98 113.00L171.30 103.00"/>
+<path stroke="#F0454D" stroke-width="7" d="M5.00 128.00L28.00 128.00A100 100 0 0 0 128.00 228.00L128.00 208.00A80 80 0 0 0 208.00 128.00L188.00 128.00A60 60 0 0 0 164.94 80.72"/>
+<path stroke="#F0454D" stroke-width="3.5" d="M164.94 80.72L154.30 74.07M164.94 80.72L160.48 69.40M164.94 80.72L153.69 81.65"/>
+</g>
+<circle class="c" cx="128" cy="128" r="9"/>
+</svg>
