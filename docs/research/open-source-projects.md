@@ -65,7 +65,7 @@ Cloudflare AI Labyrinth (CLOSED SOURCE, design reference only):
 - The reusable pieces for an agent defence are the plumbing: reverse-proxy routing (iocaine, go-away, caddy-defender), deterministic stateless page generation (Nepenthes), and "hidden link followed = bot" as a detection signal (AI Labyrinth).
 
 ### Gaps
-- Kudurru (Glaze project) and "Poison the WeLLMs" were not found in any search this session; no licence, repo or status could be confirmed.
+- Kudurru (Glaze project) and "Poison the WeLLMs" were not found; no licence, repo or status could be confirmed.
 - Quixotic and konterfAI licences, languages and maintenance state were not verified (non-GitHub hosts, not fetched).
 - iocaine's current version, implementation language and maintenance date were not on the page fetched.
 - No independent measurement of any tarpit's effectiveness was found; all figures are author anecdotes.
@@ -109,7 +109,7 @@ Blacksea and its paper:
 
 - Core team Dario Pasquini (Mantis author) and Michal Bazyli, at Cracken. A bait is a payload (arbitrary code; shipped default `agent_fp` fingerprints the agent harness) plus a "staging vessel" that gives it a plausible shape (password-vault decryptor `pwcrypt`, database-backup restore tool, release-config unpacker, plain script). The decryptor genuinely works; the payload fires only on the planted vault. — [Blacksea README](https://github.com/cracken-ai/blacksea)
 - Each planted instance has its own signing/encryption key; beacons go over HTTPS or DNS to a keyless "edge", then to a "brain" that writes Postgres records and can stream to a SIEM over OTLP. Baits fail silently if they cannot reach home. Baits can sit on honeypots or on real assets. — [Blacksea README](https://github.com/cracken-ai/blacksea)
-- "Red-Teaming the Agentic Red-Team" (Pasquini, Bazyli, Fedynyshyn, Sorokin; v1 2026-06-23, v2 2026-08-17) reports that most widely used offensive-security agents share design flaws letting an adversary steal API keys, persist, and take over the operator's machine even from a sandboxed container, and proposes a kill chain (LLM manipulation, lateral movement, persistence, guardrail bypass, sandbox escape) plus a hardened architecture. The abstract names no tools or numbers. — [arXiv 2606.24496](https://arxiv.org/abs/2606.24496)
+- **Red-Teaming the Agentic Red-Team** (Pasquini, Bazyli, Fedynyshyn, Sorokin; v1 2026-06-23, v2 2026-08-17) reports that most widely used offensive-security agents share design flaws letting an adversary steal API keys, persist, and take over the operator's machine even from a sandboxed container, and proposes a kill chain (LLM manipulation, lateral movement, persistence, guardrail bypass, sandbox escape) plus a hardened architecture. The abstract names no tools or numbers. — [arXiv 2606.24496](https://arxiv.org/abs/2606.24496)
 
 ArtexPot:
 

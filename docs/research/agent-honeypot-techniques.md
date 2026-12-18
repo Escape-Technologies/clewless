@@ -1,6 +1,6 @@
 # Techniques from open-source AI-agent honeypots
 
-Read-only review of four open-source honeypot and tarpit projects that target autonomous LLM pentest agents. The aim is to find techniques worth reusing in clewless. Source code was read through the GitHub API on 2026-12-17. Nothing was cloned, built or run, and no code was copied: this file describes mechanisms only. Each project's licence is noted, but nothing is taken from them.
+Read-only review of four open-source honeypot and tarpit projects that target autonomous LLM pentest agents. The aim is to find techniques worth reusing in clewless. Research date: 2026-12-17. Source code was read through the GitHub API on that day. Nothing was cloned, built or run, and no code was copied: this file describes mechanisms only. Each project's licence is noted, but nothing is taken from them.
 
 clewless goals, in priority order: slow the agent down; waste its time and tokens inside a fixed scan budget; reduce real findings; add false-positive noise. Prompt injection is a later, optional step. Constraints: passive only, no outbound requests, no code execution on the attacker, real app unaffected for humans, deterministic and cheap to serve, plausible for a FastAPI/PostgreSQL e-commerce app.
 

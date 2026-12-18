@@ -16,3 +16,6 @@ __pycache__/
 # Editor folders
 .idea/
 .vscode/
+
+# Verified link-check responses. A rerun must not query arXiv again.
+.cache/

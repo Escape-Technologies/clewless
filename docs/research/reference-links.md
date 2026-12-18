@@ -1,10 +1,11 @@
 # Reference links: papers, defensive tooling, and attacker-harness hardening
 
-A curated link list gathered on 2026-12-17, grouped by use. Each entry has a one-line note on why it matters for clewless. Verification tags follow [research-papers.md](research-papers.md):
+Research date: 2026-12-17. Link check: 2026-12-18.
 
-- `[V-abs]` I read the abstract, advisory or page summary this session.
-- `[MEM]` Described from prior knowledge, not re-read this session.
-- `[unverified]` The page could not be read this session; title and link only.
+A curated link list, grouped by use. Each entry has a one-line note on why it matters for clewless. Verification tags follow [research-papers.md](research-papers.md):
+
+- `[V-abs]` The abstract, advisory or page was read.
+- `[V-2nd]` Only a secondary source was read.
 
 Entries already covered in depth elsewhere point to that file instead of repeating it.
 
@@ -12,24 +13,23 @@ Entries already covered in depth elsewhere point to that file instead of repeati
 
 - **AgentTrap: Stateful Feedback Deception against Autonomous Penetration Testing Agents** — arXiv:2610.02869. Covered in [research-papers.md](research-papers.md) §1 and [tarpit-techniques.md](tarpit-techniques.md). — <https://arxiv.org/abs/2610.02869>
 - **FP-Agent: Fingerprinting AI Browsing Agents** — Ethan Wang, Zubair Shafiq, Yash Vekaria; arXiv:2605.01247, 2 May 2026; CC BY 4.0. `[V-abs]` Seven AI browsing agents and human users were observed on an instrumented honey website. Browser fingerprints alone separated agents poorly when they shared a browser setup, but typing, scrolling and mouse behavior separated agents from humans and from each other. In a case study FP-Agent detected all seven agents, where Cloudflare's bot detection caught one. Relevance: behavioral features for the per-client score, for browser-driving agents. — <https://arxiv.org/abs/2605.01247>
-- **Puzzle Pot** — International Journal of Software Engineering and Knowledge Engineering (World Scientific), DOI 10.1142/S0218194026410032. `[unverified]` — <https://www.worldscientific.com/doi/full/10.1142/S0218194026410032>
-- **Defeating Prompt Injections by Design (CaMeL)** — Debenedetti, Shumailov, Fan, Hayes, Carlini, Fabian, Kern, Shi, Terzis, Tramèr; arXiv:2503.18813, Mar 2025 (v2 Jun 2025); CC BY 4.0. `[V-abs]` Takes the control flow from the trusted user query so that retrieved data cannot change what the agent does, and enforces capability policies at tool calls. Completes 77% of AgentDojo tasks with provable security, against 84% undefended. Relevance: if attacker harnesses adopt this kind of design, injected instructions in decoys stop working. That supports clewless relying on plausible decoy content rather than injected instructions. — <https://arxiv.org/abs/2503.18813>
+- **Defeating Prompt Injections by Design** (CaMeL) — Debenedetti, Shumailov, Fan, Hayes, Carlini, Fabian, Kern, Shi, Terzis, Tramèr; arXiv:2503.18813, Mar 2025 (v2 Jun 2025); CC BY 4.0. `[V-abs]` Takes the control flow from the trusted user query so that retrieved data cannot change what the agent does, and enforces capability policies at tool calls. Completes 77% of AgentDojo tasks with provable security, against 84% undefended. Relevance: if attacker harnesses adopt this kind of design, injected instructions in decoys stop working. That supports clewless relying on plausible decoy content rather than injected instructions. — <https://arxiv.org/abs/2503.18813>
 - **LLM Agent Honeypot: Monitoring AI Hacking Agents in the Wild** — Reworr, Dmitrii Volkov (Palisade Research); arXiv:2410.13919; CC BY 4.0. Covered in [research-papers.md](research-papers.md) §2. — <https://arxiv.org/abs/2410.13919>
-- **Optimized Deployment of Honeypages Based on Multi-strategy Combinations** — Springer book chapter, DOI 10.1007/978-981-97-4519-7_12. `[unverified]` Relevance by title: where to place decoy pages in a site. — <https://link.springer.com/chapter/10.1007/978-981-97-4519-7_12>
-- **Pricing via Processing or Combatting Junk Mail** — Cynthia Dwork, Moni Naor; CRYPTO '92, LNCS 740. `[MEM]` The original proof-of-work proposal: make each request cost the sender computation. Relevance: the theoretical root of cost-imposition defenses such as Anubis and of making an agent's budget the target. — <https://link.springer.com/chapter/10.1007/3-540-48071-4_10>
+- **Optimized Deployment of Honeypages Based on Multi-strategy Combinations** — Springer book chapter, DOI 10.1007/978-981-97-4519-7_12. The chapter page was reachable on 2026-12-18; the body was not read. Title only. — <https://link.springer.com/chapter/10.1007/978-981-97-4519-7_12>
+- **Pricing via Processing or Combatting Junk Mail** — Cynthia Dwork, Moni Naor; CRYPTO '92, LNCS 740. Abstract checked 2026-12-18: require a user to compute a moderately hard, but not intractable, function in order to gain access to a resource, so frivolous use is costly. — <https://link.springer.com/chapter/10.1007/3-540-48071-4_10>
 
 ## Defensive tooling and technical documentation
 
-- **Cloudflare rate limiting: best practices** — `[MEM]` Guidance on scoping rate-limit rules by path, method and client characteristics. Relevance: baseline that clewless complements rather than replaces. — <https://developers.cloudflare.com/waf/rate-limiting-rules/best-practices/>
-- **Cloudflare Bot Management variables** — `[MEM]` Fields such as bot score and verified-bot flags exposed to rules. Relevance: an upstream signal the per-client score could ingest, and the source for exempting verified crawlers. — <https://developers.cloudflare.com/bots/reference/bot-management-variables/>
-- **Thinkst Canarytokens: HTTP token** — `[MEM]` A unique URL that alerts when requested. Relevance: the simplest form of a semantic canary. — <https://docs.canarytokens.org/guide/http-token>
-- **OpenCanary** (Thinkst) — `[MEM]` Lightweight open-source multi-protocol honeypot daemon that alerts on interaction. Relevance: prior art for alerting and log formats. — <https://github.com/thinkst/OpenCanary>
-- **Anubis** (Techaro) — `[MEM]` Reverse-proxy gateway that makes clients solve a proof-of-work challenge before reaching the site, aimed at AI scrapers. Relevance: cost imposition in front of an app, and the collateral cost to real users that clewless avoids by staying invisible to them. — <https://github.com/techarohq/anubis>
-- **Nepenthes** — Crawler maze. Covered in [open-source-projects.md](open-source-projects.md) and [tarpit-techniques.md](tarpit-techniques.md). — <https://nepenthes.online/>
-- **OpenTelemetry HTTP span semantic conventions** — `[MEM]` Standard attribute names for HTTP server and client spans. Relevance: candidate schema for clewless's structured event export. — <https://opentelemetry.io/docs/specs/semconv/http/http-spans/>
-- **OWASP Automated Threat Handbook (v1.3)** — `[MEM]` Taxonomy of automated threats to web apps (OAT-001 to OAT-021, e.g. scraping, credential stuffing, vulnerability scanning). Relevance: shared vocabulary for classifying what a client is doing. — <https://raw.githubusercontent.com/OWASP/www-project-automated-threats-to-web-applications/master/assets/files/EN/automated-threat-handbook-EN-1v30.pdf>
-- **NIST SP 800-190: Application Container Security Guide** — `[MEM]` Risks and countermeasures for images, registries, orchestrators, containers and host OS. Relevance: hardening baseline for running decoy environments isolated from production. — <https://csrc.nist.gov/pubs/sp/800/190/final>
-- **Docker rootless mode** — `[MEM]` Runs the Docker daemon and containers without root on the host. Relevance: deployment option for isolated decoy containers. — <https://docs.docker.com/engine/security/rootless/>
+- **Cloudflare rate limiting: best practices** — Page checked 2026-12-18. Typical configurations for login protection and API abuse. Counting characteristics on the page include Clearance UUID and IP, and rules can include or exclude IP addresses or ASNs. — <https://developers.cloudflare.com/waf/rate-limiting-rules/best-practices/>
+- **Cloudflare Bot Management variables** — Page checked 2026-12-18. `cf.bot_management.score` is an integer from 1 to 99; `cf.bot_management.verified_bot` marks Cloudflare's allowlist of beneficial bots; `cf.bot_management.ja4` is a JA3/JA4 TLS fingerprint. — <https://developers.cloudflare.com/bots/reference/bot-management-variables/>
+- **Thinkst Canarytokens: HTTP token** — Page checked 2026-12-18. Creating an HTTP Canarytoken returns a URL, and a browse to that URL generates an alert. — <https://docs.canarytokens.org/guide/http-token>
+- **OpenCanary** (Thinkst) — README checked 2026-12-18. A multi-protocol network honeypot daemon. When an attacker interacts with it, it sends alerts. — <https://github.com/thinkst/OpenCanary>
+- **Anubis** (Techaro) — README checked 2026-12-18. A web AI firewall that weighs a connection with one or more challenges to protect upstream resources from scraper bots. The README says this can block smaller scrapers and may inhibit good bots. — <https://github.com/TecharoHQ/anubis>
+- **Nepenthes** — Crawler maze. Covered in [open-source-projects.md](open-source-projects.md) and [tarpit-techniques.md](tarpit-techniques.md). — <https://zadzmo.org/code/nepenthes/>
+- **OpenTelemetry HTTP span semantic conventions** — Page checked 2026-12-18. The document defines semantic conventions for HTTP client and server spans. — <https://opentelemetry.io/docs/specs/semconv/http/http-spans/>
+- **OWASP Automated Threat Handbook** — PDF checked 2026-12-18. The file title is "OWASP Automated Threat Handbook - Web Applications". The taxonomy codes inside the PDF were not extracted. — <https://raw.githubusercontent.com/OWASP/www-project-automated-threats-to-web-applications/master/assets/files/EN/automated-threat-handbook-EN-1v30.pdf>
+- **NIST SP 800-190: Application Container Security Guide** — CSRC page checked 2026-12-18. Containers are described as operating-system virtualization combined with application packaging. The publication explains security concerns with containers and recommendations for addressing them. — <https://csrc.nist.gov/pubs/sp/800/190/final>
+- **Docker rootless mode** — Page checked 2026-12-18. Runs the Docker daemon as a non-root user. Rootless mode executes the daemon and containers inside a user namespace. — <https://docs.docker.com/engine/security/rootless/>
 
 ## ARTEX: project and hardening references
 

@@ -1,5 +1,7 @@
 # Consistent lies beat commands against AI attackers
 
+Research date: 2026-12-17.
+
 
 
 

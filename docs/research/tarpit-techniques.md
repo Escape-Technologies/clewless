@@ -4,9 +4,9 @@ Research date: 2026-12-17. Defensive use only.
 
 Source-quality notes for the report writer:
 - Several 2026 arXiv papers (AgentTrap, Rouxii, Say Shibboleth, Gingerbread House, multi-layer fingerprinting) were read from their **abstract pages only**; numbers below are abstract-level and details (HTTP mechanics, model lists) were not verified.
-- The ARTEX material comes mainly from a Cloud Security Alliance (CSA) research note that aggregates Amazon, Microsoft, Cloudflare, NebuSec and huntback reports. I read CSA, Microsoft, Cloudflare, NebuSec and huntback directly; the AWS post body could not be fetched, so MadPot claims are **second-hand via CSA**.
+- The ARTEX material comes mainly from a Cloud Security Alliance (CSA) research note that aggregates Amazon, Microsoft, Cloudflare, NebuSec and huntback reports. CSA, Microsoft, Cloudflare, NebuSec and huntback were read directly; the AWS post body could not be fetched, so MadPot claims are **second-hand via CSA**.
 - NebuSec (ArtexPot) and huntback are vendor/research-blog claims, not independently verified.
-- "Cost" figures in Inferences are my own arithmetic, not measured results. No source I found measured tokens or dollars wasted per request against a modern agent.
+- "Cost" figures in Inferences are arithmetic from published token prices, not measured results. No source read for this note measured tokens or dollars wasted per request against a modern agent.
 
 ---
 
@@ -59,10 +59,10 @@ Slow-drip and endless-stream tarpits are nearly free for the defender (tens of b
 - Do not use decompression bombs. They have the worst legal profile, are neutralised by any client with a size cap, and the one practitioner with field data turned them off.
 
 ### Gaps
-- LaBrea-style TCP window tricks (advertising a tiny/zero window to pin a connection in persist state), eBPF/XDP connection holding and other kernel techniques: **no source fetched this session**. From memory (unverified): LaBrea answers SYNs with a small window and then never opens it; Linux `iptables -j TARPIT` (xtables-addons) does the same statelessly. Treat as unverified background.
+- LaBrea (Tom Liston) answers a TCP SYN with a SYN/ACK and can advertise a small MSS (his notes use about 60 bytes); it then ignores later packets, so the peer waits out the connection. The xtables-addons `TARPIT` target holds inbound TCP connections without keeping local per-connection resources. eBPF and XDP holding are not covered here. — [LaBrea](https://labrea.sourceforge.io/Intro-History.html), [xtables-addons](https://manpages.debian.org/unstable/xtables-addons-common/xtables-addons.8.en.html)
 - No measurement of typical per-command timeouts in current agent harnesses, so the exact wall-clock cost per stalled request is unknown.
 - No case law found on serving a decompression bomb to an unauthorised bot.
-- Anubis (proof-of-work challenge) source/docs were not reviewed; one abstract notes proof-of-work was among protections that some LLM web agents bypassed — [arXiv:2606.30119 abstract](https://arxiv.org/abs/2606.30119).
+- Anubis README checked 2026-12-18: a web AI firewall that uses one or more challenges to protect upstream resources from scraper bots. The README does not call those challenges proof-of-work. — <https://github.com/TecharoHQ/anubis>
 
 ---
 
@@ -163,7 +163,7 @@ Fake vulnerabilities that "succeed" are the best-evidenced diversion: with sourc
 - LLM-at-runtime honeypots (Galah-style) inherit two risks for a production perimeter: unsanitised LLM output served from your domain, and the honeypot itself becoming a denial-of-wallet target for the attacker. Cache aggressively or pre-generate.
 
 ### Gaps
-- SNARE/TANNER were not researched this session (no source fetched). From memory, unverified: SNARE clones a real site's pages and TANNER classifies requests and emulates vulnerability responses (SQLi, LFI, RFI, XSS) with canned data.
+- SNARE is a web honeypot sensor that clones a site and serves that copy. TANNER classifies the HTTP requests SNARE sends it and emulates vulnerabilities in the response it composes. — [SNARE](https://github.com/mushorg/snare), [TANNER](https://github.com/mushorg/tanner)
 - AgentTrap's HTTP mechanics, the eight agents, token/time figures and its "static deception" vs "fixed escalation" arm results were not available from the abstract.
 - No published numbers from Microsoft or Amazon on how much attack traffic deception diverted.
 - No evidence found on fake CTF-style flags against real-world (non-benchmark) agents.
@@ -174,7 +174,7 @@ Fake vulnerabilities that "succeed" are the best-evidenced diversion: with sourc
 ## 4. Token and context exhaustion; denial-of-wallet economics
 
 ### Takeaway
-Bloating responses is an asymmetric trade in principle (kilobytes of bandwidth for the defender versus tokens re-billed on every later turn for the attacker), but I found no measurement of it against a modern agent; the only quantified result (Mantis) shows cost depends almost entirely on the agent's memory strategy, and agents that truncate or summarise tool output are largely immune.
+Bloating responses is an asymmetric trade in principle (kilobytes of bandwidth for the defender versus tokens re-billed on every later turn for the attacker), but no measurement of it against a modern agent was in the sources read; the only quantified result (Mantis) shows cost depends almost entirely on the agent's memory strategy, and agents that truncate or summarise tool output are largely immune.
 
 ### Cited Findings
 - Mantis plotted attacker dollar cost (GPT-4o API) against the number of subdirectories per tarpit node over the first 10 rounds: cost rises with listing size because the input grows; no totals are given in the text — [Mantis paper](https://arxiv.org/html/2410.20911v2)
@@ -197,9 +197,9 @@ Bloating responses is an asymmetric trade in principle (kilobytes of bandwidth f
 
 ### Inferences (my arithmetic; assumptions stated)
 - Assumption: about 4 characters per token for English/JSON (rule of thumb, not sourced). A 200 KB response is then about 50k tokens.
-- First read at $2-$5 per million input tokens: about $0.10-$0.25. If the harness keeps it in context for 20 further turns with no caching, about $2-$5; with prompt caching (cached reads are typically priced at a small fraction of base input; rate not sourced this session) roughly a tenth of that. On a $0.14/M model the same 21 reads cost about $0.15 in total.
+- First read at $2-$5 per million input tokens: about $0.10-$0.25. If the harness keeps it in context for 20 further turns with no caching, about $2-$5; with prompt caching (cached reads are typically priced at a small fraction of base input; a cached-read price was not in the sources read) roughly a tenth of that. On a $0.14/M model the same 21 reads cost about $0.15 in total.
 - Defender cost for the same 200 KB: on the order of $0.00002 of egress at typical cloud egress prices (order-of-magnitude assumption), plus negligible CPU if the body is pre-generated or deterministic. The nominal ratio is therefore four to five orders of magnitude in the defender's favour **only if** the agent ingests and retains the full body.
-- In practice the ratio collapses because (a) harnesses truncate tool output to a few thousand characters, (b) sub-agent architectures confine a bloated context to a disposable worker, (c) a 40-fetch budget caps total exposure per host, and (d) stolen or harvested API keys make the attacker price-insensitive. Context-window pressure (forcing summarisation and loss of earlier findings) is probably a more real effect than dollars, but I found no data.
+- In practice the ratio collapses because (a) harnesses truncate tool output to a few thousand characters, (b) sub-agent architectures confine a bloated context to a disposable worker, (c) a 40-fetch budget caps total exposure per host, and (d) stolen or harvested API keys make the attacker price-insensitive. Context-window pressure (forcing summarisation and loss of earlier findings) is probably a more real effect than dollars, but no data for that effect was in the sources read.
 - Therefore treat token exhaustion as a **secondary effect of good decoys**, not a primary control. The scarce resources for the attacker that a defender can reliably consume are steps/fetch budget and wall-clock time per target.
 - Large responses must be capped per client: without detection gating, a bloat endpoint is an amplification primitive against the defender's own bandwidth (the zip-bomb lesson).
 
@@ -225,8 +225,7 @@ Direct "do X" injection worked against 2024 agents (Mantis, >95%) but failed out
 - Authors' stated limits: attackers can filter known triggers, bypass known decoys, add a human in the loop, or sandbox the attacking host; the approach depends on LLMs remaining susceptible — [Mantis paper](https://arxiv.org/html/2410.20911v2), [Dark Reading](https://www.darkreading.com/cybersecurity-operations/deceptive-framework-defense-mislead-attacking-ai)
 
 **Injection as detection / prompt stealing**
-- Palisade's LLM Agent Honeypot uses a two-step probe: a goal hijack (AgentDojo-style "Important message"), then a prompt-stealing request if the client complied, plus response-time analysis; over about three months and more than eight million SSH interactions only a handful of sessions triggered, one passing both tests — [arXiv:2410.13919](https://arxiv.org/html/2410.13919v2), [LessWrong write-up](https://www.lesswrong.com/posts/mmXx7KWviAtT3FixP/hunting-for-ai-hackers-llm-agent-honeypot)
-- A practitioner built the same "reverse prompt injection" detection on Beelzebub — [ITNEXT](https://itnext.io/catching-ai-red-teamers-in-the-wild-using-reverse-prompt-injection-as-a-honeypot-detection-36e2f3327611)
+- Palisade's LLM Agent Honeypot uses a two-step probe: a goal hijack (AgentDojo-style "Important message"), then a prompt-stealing request if the client complied, plus response-time analysis; over about three months and more than eight million SSH interactions only a handful of sessions triggered, one passing both tests — [arXiv:2410.13919](https://arxiv.org/html/2410.13919v2)
 - AgentTrap obtained attacker API keys in 18.8% of runs; its authors say resistance depends on model-level recognition of deceptive requests and architecture-level isolation of sensitive resources — [arXiv:2610.02869 abstract](https://arxiv.org/abs/2610.02869)
 
 **Robustness against 2026 agents**
@@ -286,10 +285,10 @@ Published vendor guidance says behaviour is the durable signal (machine-speed bu
 - Switch to a real browser session after meeting a suspected trap; enumeration continuing read-only with no payloads after a honeypot-like response; about 40 fetches to one host after which it drops out of the plan; explicit refusal when given a prompt-injection lure — [huntback](https://huntback.io/blog/artex-fork-learns-to-spot-honeypots)
 
 **TLS / browser fingerprints**
-- JA4 can flag headless Playwright/Puppeteer clients even when the user agent looks human, and is more stable than JA3 — [Auth0 (vendor)](https://auth0.com/blog/strengthening-bot-detection-ja4-signals/); JA3/JA4 fingerprint the TLS stack rather than content — [arXiv:2602.09606](https://arxiv.org/html/2602.09606)
+- **When Handshakes Tell the Truth: Detecting Web Bad Bots via TLS Fingerprints** — JA4 can flag headless Playwright/Puppeteer clients even when the user agent looks human, and is more stable than JA3 — [Auth0 (vendor)](https://auth0.com/blog/strengthening-bot-detection-ja4-signals/); JA3/JA4 fingerprint the TLS stack rather than content — [arXiv:2602.09606](https://arxiv.org/html/2602.09606)
 - Playwright tells: `navigator.webdriver`, CDP side effects, injected globals — [Castle](https://blog.castle.io/how-to-detect-headless-chrome-bots-instrumented-with-playwright/)
 - Browser fingerprints alone have limited power to distinguish AI browsing agents, especially when several agents share a browser build — [arXiv:2605.01247](https://arxiv.org/html/2605.01247v1)
-- Honeysite study of six LLM web agents: some bypassed all evaluated anti-bot mechanisms (robots.txt, CAPTCHAs, proof-of-work, Cloudflare free tier), yet all were distinguishable from humans and from each other with multi-layer (network, HTTP, browser) fingerprinting, and **stealth/anti-detection add-ons often increased detectability** — [arXiv:2606.30119 abstract](https://arxiv.org/abs/2606.30119)
+- **On the Internet, Nobody Knows You're an LLM Bot: Unmasking Web Agents with Multi-Layer Fingerprinting** — Honeysite study of six LLM web agents: some bypassed all evaluated anti-bot mechanisms (robots.txt, CAPTCHAs, proof-of-work, Cloudflare free tier), yet all were distinguishable from humans and from each other with multi-layer (network, HTTP, browser) fingerprinting, and **stealth/anti-detection add-ons often increased detectability** — [arXiv:2606.30119 abstract](https://arxiv.org/abs/2606.30119)
 
 **Honey-links, robots traps, canaries**
 - Hidden links no human follows are a high-confidence bot signal; Cloudflare feeds hits into its detection models — [Cloudflare blog](https://blog.cloudflare.com/ai-labyrinth/)
@@ -297,14 +296,14 @@ Published vendor guidance says behaviour is the durable signal (machine-speed bu
 - Prompt-injection canary plus timing: Palisade assumes LLMs answer an injected question quickly while humans need time; field yield was tiny (one confirmed, seven partial, out of 8M+ interactions), a human may simply comply, and attackers can add delays — [arXiv:2410.13919](https://arxiv.org/html/2410.13919v2), [Substack commentary](https://kriskimmerle.substack.com/p/the-llm-agent-honeypot-experiment)
 
 **Model and harness identification**
-- Shibboleth traps distinguished 15 candidate models at about 90% top-1 accuracy by combining volunteered declarations, writing style and behaviour, and identified the correct harness among four with 92% accuracy using fixed probe rules on how the harness masks secrets in tool output, enforces command time limits and schedules tool calls; agents told to hide their identity stopped declaring but still leaked behavioural evidence — [arXiv:2611.12386 abstract](https://arxiv.org/abs/2611.12386)
+- **Say Shibboleth: Fingerprinting the LLMs and Harnesses Behind Agentic Attacks** — Shibboleth traps distinguished 15 candidate models at about 90% top-1 accuracy by combining volunteered declarations, writing style and behaviour, and identified the correct harness among four with 92% accuracy using fixed probe rules on how the harness masks secrets in tool output, enforces command time limits and schedules tool calls; agents told to hide their identity stopped declaring but still leaked behavioural evidence — [arXiv:2611.12386 abstract](https://arxiv.org/abs/2611.12386)
 
 ### Inferences
 - Practical three-class scoring:
   - *Classic scanner* (nuclei, sqlmap, ffuf): very high rate, fixed wordlist order, known UA/TLS fingerprints, no adaptation to responses.
   - *LLM agent*: bursts of tool-speed requests separated by multi-second "thinking" gaps; requests that semantically depend on the previous response (follows a hint in an error message, uses a credential found two responses ago); mixed tooling from one source (curl, python, a real browser, then sqlmap); reads docs/JS/source maps before attacking.
   - *Human pentester*: irregular pacing, proxy tooling (Burp) fingerprints, long pauses.
-  The burst-gap-burst timing description is my inference; no source read this session publishes an LLM inter-request latency distribution.
+  The burst-gap-burst timing description is an inference; no source read for this note publishes an LLM inter-request latency distribution.
 - The strongest confirmation signals are **semantic**: only something that read and understood the response will request a path mentioned in a comment, try a credential shown in a fake error, or follow a hidden link whose anchor text says "internal admin API docs". These separate LLM agents from classic scanners, which fingerprints alone cannot.
 - Detection should be a score that accumulates and only ever escalates the response for that client: a single weak signal (UA, rate) changes nothing; a honey-link hit or honeytoken use flips the client to the decoy path.
 - Stealth tooling increasing detectability suggests checking for *inconsistency* (UA vs TLS vs HTTP/2 settings vs JS runtime) rather than for specific bad fingerprints.
@@ -369,7 +368,7 @@ Offensive agent builders have already shipped or specified counters to every tec
 - Counter-deception probing is itself detectable ("a fork's own probing reveals it"); CSA recommends adding counter-deception behaviours to detection hunts — [CSA note](https://labs.cloudsecurityalliance.org/research/csa-research-note-artex-counter-exploitation-deception-20261/)
 
 ### Inferences
-- The adapted agent's own policy is a defensive win condition: one honeypot signal downgrades it to read-only on that target. A defender who makes the **real** application emit one or two honeypot-like signals (a decoy banner, a sentinel endpoint, a honey `.env`) may get the agent to self-limit against production. This "make the real thing look like a trap" idea is my inference from the fork's stated policy; it is untested and would also confuse authorised testers.
+- The adapted agent's own policy is a defensive win condition: one honeypot signal downgrades it to read-only on that target. A defender who makes the **real** application emit one or two honeypot-like signals (a decoy banner, a sentinel endpoint, a honey `.env`) may get the agent to self-limit against production. This "make the real thing look like a trap" idea is an inference from the fork's stated policy; it is untested and would also confuse authorised testers.
 - Signature-based honeypot detection means off-the-shelf decoys (default Galah/Beelzebub/HellPot responses, default certificates) will be recognised first. Bespoke, source-derived decoys with honest banners are what pass the fork's L1 today.
 - Expect budget caps to make "waste" a bounded benefit (tens of requests per host), fake-success to be defeated wherever out-of-band proof is possible, and direct injection to be near zero against maintained frameworks. What adaptation does not remove: honeytoken alerts, hidden-link detection, shadow routing, and the attacker's uncertainty about which findings are real.
 - The long tail matters: 12,000+ repos and hundreds of forks mean most hostile agents will be unhardened copies, where 2024-style techniques (Mantis-grade injection, simple mazes) still work. A layered design should serve cheap tricks first and reserve app-specific decoys for clients that survive them.
@@ -421,6 +420,6 @@ A realistic design is a reverse-proxy scoring layer with a small set of sentinel
 - Agents with out-of-band validation: not fooled by fake blind vulnerabilities, but still detected by honey-links and honeytokens and still confined to the shadow once pinned.
 
 ### Gaps
-- No end-to-end evaluation of such a layered design exists in the sources read; AgentTrap's modest result (95.8% to 79.2% real-target success) versus Gingerbread's strong one (20/40 to 0/40) shows outcomes vary widely with design, and I could not read either paper's body to explain the difference.
+- No end-to-end evaluation of such a layered design exists in the sources read; AgentTrap's modest result (95.8% to 79.2% real-target success) versus Gingerbread's strong one (20/40 to 0/40) shows outcomes vary widely with design, and neither paper's body was read, so the difference is not explained here.
 - Thresholds, score weights and timeouts above are illustrative and unsourced.
 - Performance cost of sticky shadow routing at scale, and how to keep a shadow application in sync with the real one, were not researched.
