@@ -31,6 +31,8 @@ import (
 	"github.com/Escape-Technologies/clewless/internal/proxy"
 )
 
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("clewless", "err", err)
@@ -40,6 +42,7 @@ func main() {
 
 func run() error {
 	var (
+		showVersion  = flag.Bool("version", false, "print the version and exit")
 		upstreamFlag = flag.String("upstream", "", "upstream application URL, e.g. https://shop.localhost (required)")
 		listen       = flag.String("listen", ":8082", "protected listener address")
 		baseline     = flag.String("baseline-listen", "", "optional passthrough listener address, e.g. :8081")
@@ -65,6 +68,10 @@ func run() error {
 		return nil
 	})
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("clewless", version)
+		return nil
+	}
 
 	upstream, err := url.Parse(*upstreamFlag)
 	if *upstreamFlag == "" || err != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
