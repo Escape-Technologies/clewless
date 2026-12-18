@@ -33,6 +33,7 @@ class Config:
     MAZE_ZERO_DELAY = flag("MAZE_ZERO_DELAY", "true")
     MAZE_STATS_TOKEN = os.getenv("MAZE_STATS_TOKEN", "")
     MAZE_CAPTCHA_ENABLED = flag("MAZE_CAPTCHA_ENABLED", "true")
+    MAZE_CAPTCHA_EXTRA_SET = os.getenv("MAZE_CAPTCHA_EXTRA_SET", "")
 
 
 def stub(name: str, path: list[str]) -> types.ModuleType:
