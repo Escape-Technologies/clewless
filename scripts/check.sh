@@ -17,6 +17,12 @@ if git rev-parse -q --verify origin/main >/dev/null; then
   scripts/check-authors.sh origin/main..HEAD
 fi
 
+echo "==> scripts/check-numbers.sh --self-test"
+scripts/check-numbers.sh --self-test
+
+echo "==> scripts/check-numbers.sh"
+scripts/check-numbers.sh
+
 echo "==> go vet ./..."
 scripts/go.sh go vet ./...
 
