@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse a commit that names an AI model or coding agent as a contributor.
+exec "$(dirname "$0")/../check-authors.sh" --message-file "$1"

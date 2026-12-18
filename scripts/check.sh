@@ -12,6 +12,11 @@ for arg in "$@"; do
 done
 cd "$(dirname "$0")/.."
 
+if git rev-parse -q --verify origin/main >/dev/null; then
+  echo "==> scripts/check-authors.sh origin/main..HEAD"
+  scripts/check-authors.sh origin/main..HEAD
+fi
+
 echo "==> go vet ./..."
 scripts/go.sh go vet ./...
 
