@@ -95,5 +95,38 @@ printf '%s\n' 'OTHER_MARKER' >"$repo/explicit.txt"
 expect 1 "explicit --denylist is used" scripts/public-ready.sh --safety --tree --denylist "$tmp/explicit.txt"
 printf '%s\n' "$out" | grep -q 'explicit.txt:1' || fail "explicit: finding not reported"
 
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/curl" <<'EOF'
+#!/bin/sh
+out=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) out=$2; shift 2 ;;
+    --write-out|--connect-timeout|--max-time|-H) shift 2 ;;
+    http*) url=$1; shift ;;
+    *) shift ;;
+  esac
+done
+case "$url" in
+  */actions/runs*) printf '%s' '{"workflow_runs":[{"name":"CI","head_sha":"abc","conclusion":"success"}]}' >"$out" ;;
+  */commits/*) printf '%s' '{"sha":"abc"}' >"$out" ;;
+  */releases/tags/*) printf '{"draft":false,"prerelease":false,"assets":[{"name":"%s"},{"name":"%s"},{"name":"checksums.txt.sig"}]}' "$first" "$second" >"$out" ;;
+  *raw.githubusercontent.com*) printf '%s' 'https://escape.tech/clewless' >"$out" ;;
+  *) printf '%s' '{"private":false,"default_branch":"main"}' >"$out" ;;
+esac
+printf 200
+EOF
+chmod +x "$tmp/bin/curl"
+PATH="$tmp/bin:$PATH"; export PATH
+export first=app.tar.gz second=checksums.txt
+expect 0 "live public release" scripts/public-ready.sh --live -R example/project
+printf '%s\n' "$out" | grep -q 'live: ok' || fail "live: missing success"
+
+first=checksums.txt.cert
+expect 1 "signed checksums without archive" scripts/public-ready.sh --live -R example/project
+first=app.zip second=checksums.txt.cert
+expect 1 "archive without checksum manifest" scripts/public-ready.sh --live -R example/project
+
 [ "$failures" -eq 0 ] || exit 1
 echo "public-ready_test: ok"

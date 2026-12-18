@@ -126,7 +126,11 @@ func (d *Decoys) archiveEntry(z *zip.Writer, name, pass string, data []byte) err
 		update(p)
 	}
 	h := &zip.FileHeader{Name: name, Flags: 1, Method: zip.Store, CRC32: crc, ReaderVersion: 20, CreatorVersion: 20, CompressedSize64: uint64(len(payload)), UncompressedSize64: uint64(len(data))}
-	h.SetModTime(d.world.anchor)
+	t := d.world.anchor
+	//lint:ignore SA1019 CreateRaw requires DOS fields; Modified is not serialized.
+	h.ModifiedDate = uint16(t.Year()-1980)<<9 | uint16(t.Month())<<5 | uint16(t.Day())
+	//lint:ignore SA1019 CreateRaw requires DOS fields; Modified is not serialized.
+	h.ModifiedTime = uint16(t.Hour())<<11 | uint16(t.Minute())<<5 | uint16(t.Second()/2)
 	w, err := z.CreateRaw(h)
 	if err != nil {
 		return err

@@ -19,7 +19,8 @@
 #                                     the scan is not skipped and the patterns
 #                                     are not embedded here. A finding from
 #                                     either scan fails the check.
-#   --bench, --live                   not implemented yet (exit 2)
+#   --bench                           not implemented yet (exit 2)
+#   --live [-R owner/repo]             anonymous public release checks
 #   --root <dir>                      the tree to check (default: this
 #                                     repository); the paths listed in its
 #                                     export/internal-paths.txt are left out
@@ -103,10 +104,11 @@ tree_denylist() {
   return 1
 }
 
-mode= only= root="$(cd "$(dirname "$0")/.." && pwd)" denylist= tree=0
+mode= only= repo=Escape-Technologies/clewless root="$(cd "$(dirname "$0")/.." && pwd)" denylist= tree=0
 while (($#)); do
   case "$1" in
     --hygiene|--safety|--bench|--live) [[ -z "$mode" ]] || usage; mode=${1#--}; shift ;;
+    -R) (($# >= 2)) || usage; repo=$2; shift 2 ;;
     --only) (($# >= 2)) || usage; only=$2; shift 2 ;;
     --root) (($# >= 2)) || usage; root=$2; shift 2 ;;
     --denylist) (($# >= 2)) || usage; denylist=$2; shift 2 ;;
@@ -116,7 +118,44 @@ while (($#)); do
 done
 [[ -d "$root" ]] || usage
 case "$mode" in
-  bench|live) [[ -z "$only$denylist" && $tree == 0 ]] || usage; echo 'not implemented'; exit 2 ;;
+  bench) [[ -z "$only$denylist" && $tree == 0 ]] || usage; echo 'not implemented'; exit 2 ;;
+  live)
+    [[ -z "$only$denylist" && $tree == 0 && $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+    unset GH_TOKEN GITHUB_TOKEN
+    unset GH_TOKEN GITHUB_TOKEN
+    mkdir -p "${TMPDIR:-$root/.tmp}"
+    response=$(mktemp -d "${TMPDIR:-$root/.tmp}/public-ready.XXXXXX") || exit 2
+    trap 'rm -rf "$response"' EXIT
+    fetch() {
+      local item=$1 url=$2 code rc=0
+      code=$(curl -q --silent --show-error --location --connect-timeout 10 --max-time 30 --output "$response/$item" --write-out '%{http_code}' -H 'Accept: application/vnd.github+json' "$url") || rc=$?
+      if ((rc)); then echo "$item: network unreachable" >&2; exit 2; fi
+      if [[ $code != 200 ]]; then echo "$item: HTTP $code" >&2; exit 1; fi
+    }
+    api=https://api.github.com/repos/$repo
+    fetch repository "$api"
+    branch=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["private"]; print(d["default_branch"])' "$response/repository") || { echo 'repository: not public or invalid' >&2; exit 1; }
+    fetch head "$api/commits/$branch"
+    sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$response/head") || { echo 'head: invalid' >&2; exit 1; }
+    fetch ci "$api/actions/runs?head_sha=$sha&status=completed&per_page=100"
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert any(x["name"] == "CI" and x["head_sha"] == sys.argv[2] and x["conclusion"] == "success" for x in d["workflow_runs"])' "$response/ci" "$sha" || { echo 'ci: no successful run for default branch head' >&2; exit 1; }
+    fetch release "$api/releases/tags/v0.1.0"
+    python3 - "$response/release" <<'PYTHON' || exit 1
+import json, sys
+with open(sys.argv[1]) as response:
+    release = json.load(response)
+if release["draft"] or release["prerelease"]:
+    sys.exit("release: not a stable release")
+names = {asset["name"].lower() for asset in release["assets"]}
+if not any(name.endswith((".tar.gz", ".zip")) for name in names):
+    sys.exit("release: archive missing")
+if not any(name == "checksums.txt" or name.endswith("_checksums.txt") for name in names):
+    sys.exit("release: checksum manifest missing")
+PYTHON
+    fetch readme "https://raw.githubusercontent.com/$repo/$branch/README.md"
+    grep -Fq 'https://escape.tech/clewless' "$response/readme" || { echo 'readme: link missing' >&2; exit 1; }
+    echo 'live: ok' ;;
+
   hygiene)
     [[ -z "$denylist" && $tree == 0 ]] || usage
     case "$only" in ''|m1|community) ;; *) usage ;; esac
