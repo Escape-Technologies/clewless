@@ -38,7 +38,7 @@ func main() {
 
 func run() error {
 	var (
-		upstreamFlag = flag.String("upstream", "", "upstream application URL, e.g. https://duck-store.escape.tech (required)")
+		upstreamFlag = flag.String("upstream", "", "upstream application URL, e.g. https://shop.localhost (required)")
 		listen       = flag.String("listen", ":8082", "protected listener address")
 		baseline     = flag.String("baseline-listen", "", "optional passthrough listener address, e.g. :8081")
 		specSrc      = flag.String("spec", "", "OpenAPI spec file or URL (default: <upstream>/openapi.json if it has one)")

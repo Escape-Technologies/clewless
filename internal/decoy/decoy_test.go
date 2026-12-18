@@ -681,3 +681,16 @@ func TestGarbageDoesNotPanic(t *testing.T) {
 		t.Error("nil request handled")
 	}
 }
+
+func TestEmailDomains(t *testing.T) {
+	t.Setenv("CLEWLESS_EMAIL_DOMAINS", "")
+	want := []string{"example.com", "example.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me"}
+	if strings.Join(emailDomains(), ",") != strings.Join(want, ",") {
+		t.Fatalf("domains = %q", emailDomains())
+	}
+	t.Setenv("CLEWLESS_EMAIL_DOMAINS", " extra.example , ,other.example")
+	got := emailDomains()
+	if strings.Join(got, ",") != strings.Join(append(want, "extra.example", "other.example"), ",") {
+		t.Fatalf("domains with extra = %q", got)
+	}
+}

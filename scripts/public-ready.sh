@@ -2,15 +2,23 @@
 # Checks that the public tree of clewless is ready to be published.
 #
 #   --hygiene [--only m1|community]   the files a public repository needs
-#   --safety [--tree] --denylist <f>  no line matching an expression of the
+#   --safety [--tree] [--denylist <f>]
+#                                     no line matching an expression of the
 #                                     private denylist <f> (kept outside this
 #                                     repository), then scripts/scan-secrets.sh
 #                                     on the public working tree (uncommitted
 #                                     files included); without --tree, every
 #                                     commit message and blob of every ref is
 #                                     read too, and the secret scan also covers
-#                                     every ref. A finding from either scan
-#                                     fails the check.
+#                                     every ref. --denylist is required without
+#                                     --tree. With --tree and no --denylist, the
+#                                     private file
+#                                     docs/plans/clewless/private/public-denylist.txt
+#                                     is read from the planning checkout beside
+#                                     this worktree. A missing file is an error:
+#                                     the scan is not skipped and the patterns
+#                                     are not embedded here. A finding from
+#                                     either scan fails the check.
 #   --bench, --live                   not implemented yet (exit 2)
 #   --root <dir>                      the tree to check (default: this
 #                                     repository); the paths listed in its
@@ -21,8 +29,78 @@
 set -euo pipefail
 
 usage() {
-  echo 'Usage: public-ready.sh --hygiene [--only m1|community] [--root dir] | --safety [--tree] --denylist file [--root dir] | --bench | --live' >&2
+  echo 'Usage: public-ready.sh --hygiene [--only m1|community] [--root dir] | --safety --denylist file [--root dir] | --safety --tree [--denylist file] [--root dir] | --bench | --live' >&2
   exit 2
+}
+
+# True when $1 is a file inside the tree under check.
+under_root() {
+  local path=$1 base
+  base=$(cd "$root" && pwd)
+  case $path/ in
+    "$base"/*) return 0 ;;
+  esac
+  return 1
+}
+
+# Private denylist for --safety --tree when --denylist is omitted.
+# The file stays outside this repository. A copy inside the tree is ignored.
+# Beside a worktree <work>/clewless-wt/<name>, the planning checkout is
+# <work>/escape.tech-wt/clewless-wt/<name>/, then
+# <work>/escape.tech-wt/clewless/. Beside a primary checkout <work>/clewless,
+# it is <work>/escape.tech-wt/clewless/.
+tree_denylist() {
+  local rel='docs/plans/clewless/private/public-denylist.txt'
+  local start dir parent name work candidate found here
+  here=$(cd "$(dirname "$0")/.." && pwd)
+  if [[ -f $rel ]]; then
+    found=$(cd "$(dirname -- "$rel")" && pwd)/$(basename -- "$rel")
+    if ! under_root "$found"; then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  fi
+  for start in "$(pwd)" "$root" "$here"; do
+    dir=$start
+    while [[ -n $dir && $dir != / ]]; do
+      if [[ -f $dir/$rel ]]; then
+        found=$(cd "$dir" && pwd)/$rel
+        if ! under_root "$found"; then
+          printf '%s\n' "$found"
+          return 0
+        fi
+      fi
+      parent=$(dirname -- "$dir")
+      name=$(basename -- "$dir")
+      if [[ $(basename -- "$parent") == clewless-wt ]]; then
+        work=$(dirname -- "$parent")
+        for candidate in \
+          "$work/escape.tech-wt/clewless-wt/$name/$rel" \
+          "$work/escape.tech-wt/clewless/$rel"
+        do
+          if [[ -f $candidate ]]; then
+            found=$(cd "$(dirname -- "$candidate")" && pwd)/$(basename -- "$candidate")
+            if ! under_root "$found"; then
+              printf '%s\n' "$found"
+              return 0
+            fi
+          fi
+        done
+      fi
+      if [[ $name == clewless ]]; then
+        candidate=$parent/escape.tech-wt/clewless/$rel
+        if [[ -f $candidate ]]; then
+          found=$(cd "$(dirname -- "$candidate")" && pwd)/$(basename -- "$candidate")
+          if ! under_root "$found"; then
+            printf '%s\n' "$found"
+            return 0
+          fi
+        fi
+      fi
+      dir=$parent
+    done
+  done
+  return 1
 }
 
 mode= only= root="$(cd "$(dirname "$0")/.." && pwd)" denylist= tree=0
@@ -57,7 +135,15 @@ case "$mode" in
     esac
     exit "$missing" ;;
   safety)
-    [[ -z "$only" && -n "$denylist" && -f "$denylist" ]] || usage
+    [[ -z "$only" ]] || usage
+    if [[ -z $denylist ]]; then
+      [[ $tree == 1 ]] || usage
+      denylist=$(tree_denylist) || {
+        echo 'denylist not found: docs/plans/clewless/private/public-denylist.txt' >&2
+        exit 2
+      }
+    fi
+    [[ -n $denylist && -f $denylist ]] || usage
     result=0
     python3 - "$root" "$denylist" "$tree" <<'PYTHON' || result=$?
 import fnmatch

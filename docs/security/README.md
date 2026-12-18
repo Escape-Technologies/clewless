@@ -46,14 +46,20 @@ trufflehog result fails the scan.
 
 - `--hygiene [--only m1|community]` lists the files a public repository needs
   and that are missing.
-- `--safety [--tree] --denylist <file>` reports every line of the public tree
+- `--safety [--tree] [--denylist <file>]` reports every line of the public tree
   that matches an extended regular expression of a private denylist (internal
   host names, internal paths, identifiers and personal mail domains), then runs
   `scripts/scan-secrets.sh` on the public working tree, uncommitted files
   included. Without `--tree` it also reads every commit message and every blob
-  of every ref, and runs the secret scan over every ref as well. A finding
-  from either secret scan fails the check. The denylist is never stored in
-  this repository; matches are printed as path and line only.
+  of every ref, and runs the secret scan over every ref as well; `--denylist`
+  is required in that mode. With `--tree`, an omitted `--denylist` is the
+  private file `docs/plans/clewless/private/public-denylist.txt` in the
+  planning checkout beside this worktree (the same ticket directory, or the
+  primary planning checkout). A copy inside the tree is ignored. If that file
+  is missing the check exits 2 and does not report success. A finding from
+  either secret scan fails the check. The denylist is never stored in this
+  repository and its patterns are not embedded here; matches are printed as
+  path and line only.
 - `--bench` and `--live` are not implemented yet and exit 2.
 
 ## First report (2026-12-18)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -625,11 +626,29 @@ func vocabField(n string) bool {
 	return false
 }
 
+// emailDomains are the public mail domains of a generated address.
+// CLEWLESS_EMAIL_DOMAINS adds more, comma-separated. The public default
+// is a reserved example domain.
+func emailDomains() []string {
+	domains := []string{"example.com", "example.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me"}
+	extra := os.Getenv("CLEWLESS_EMAIL_DOMAINS")
+	if extra == "" {
+		return domains
+	}
+	for _, part := range strings.Split(extra, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			domains = append(domains, part)
+		}
+	}
+	return domains
+}
+
 func (g *gen) email(c *genCtx) string {
 	f, l := c.person()
 	r := c.r
 	local := strings.ToLower(pick(r, []string{f + "." + l, f + l, f[:1] + l, f + "_" + l})) + digitsMaybe(r)
-	return local + "@" + pick(r, []string{"example.invalid", "example.invalid", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me"})
+	return local + "@" + pick(r, emailDomains())
 }
 
 func digitsMaybe(r *rand.Rand) string {
