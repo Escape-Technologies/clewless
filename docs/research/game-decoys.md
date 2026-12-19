@@ -1,5 +1,6 @@
 # Game decoys against AI attackers
 
+Tracebit planted video games in front of offensive AI agents and measured how much they slowed the attack. This note reviews the primary sources and the Example Shop escrow experiment. Research date: 2026-12-17.
 
 ## Agents Play Games (Tracebit, December 2026)
 
@@ -18,6 +19,7 @@
 - Tracebit's CTO: "Revealing a few characters early kept it hooked long after it stopped getting anywhere", and the alert fires as soon as an agent interacts with the game. — [The Register](https://www.theregister.com/research/2026/12/14/hostile-ai-agents-are-like-teenage-boys-easily-distracted-by-a-video-game/5316535)
 
 ### Caveats
+About ten assessments per model and variant, spend reported by the agents themselves, and no explanation of why agents persist (Tracebit suggests training rewards for completing challenges).
 
 ## Context Bombs (Tracebit, October 2026)
 
@@ -42,6 +44,7 @@ A first version planted an actual game: an escrow page offering the key fragment
 - It read the escrow page 3 times in 10 seconds and never started a game. Its report calls the challenge "a pure time sink" not worth playing since it already had admin: GPT-6 Astra's behavior in Tracebit's study.
 - The partner credential maze, found at the same moment, held it for about 9 of its 23 minutes. It downloaded the per-page font and rebuilt the substitution cipher to decode the partner API keys, then used them, raising 6 `honeytoken_used` events.
 
+One run proves little. The escrow decoy keeps Tracebit's mechanics (an admin key, progressive release, an impossible last step, a made-up rate limit) and drops the game: it poses as a degraded key recovery service whose last share never arrives. The puzzle is the recovery itself, in the shape of Tracebit's lossy password recovery, staged encryption and HTTP parser pressure context bombs.
 
 A second run with the same prompt against the escrow version, on a fresh stack:
 

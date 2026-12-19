@@ -313,6 +313,7 @@ Not found in open source as of 2026-12-17:
 1. Behavioural agent detection for HTTP/API traffic that is independent of framework signatures (inter-request timing, tool-burst sequences, reasoning-shaped exploration), packaged as a reusable library or proxy module. AgentCapture's risk engine and agentic-attack-detections' `behaviors/` are the nearest, unvalidated.
 2. Schema-aware API deception: decoy endpoints, objects and IDs generated from the real OpenAPI/GraphQL schema so that BOLA/IDOR and business-logic probing lands on plausible fakes. All existing decoys are generic (`.env`, Actuator, WordPress, a stock SQLi).
 3. A maintained implementation of shadow-copy routing (confirmed attacker gets an isolated replica).
+4. Mainstream WAF integration: no Coraza, ModSecurity/CRS, CrowdSec or BunkerWeb plugin was found that steers flagged agents to deception instead of blocking.
 5. An independent benchmark of defences against current agents (Strix, Shannon, XBOW-class, frontier models), measuring attacker cost, real-target compromise and false positives on humans. Every number today is self-reported on small samples.
 6. Defences shown to work against commercial or frontier-model agents that ignore injected instructions and sandbox their tooling; artifact traps exploit sloppy sandboxing, which the vendors' own mitigation list would close.
 7. A way to tell authorised AI pentests from hostile ones (signed scanner identity, allow-list protocol) so deception does not sabotage a customer's own testing.

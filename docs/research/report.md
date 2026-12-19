@@ -2,14 +2,6 @@
 
 Research date: 2026-12-17.
 
-
-
-
-
-
-
-The nearest vendor comparison is Tracebit, which works at the cloud layer. Its planted games reportedly cut confirmed objectives per assessment from 2.29 to 1.81 and stretched assessments from 27.6 to 74.2 minutes, though stronger models skipped the games ([eSecurity Planet](https://www.esecurityplanet.com/threats/news-tracebit-ai-agent-game-decoys-aws/)); its "context bombs" hide a string in a canary that trips the attacking model's own guardrails, with a reported 91% drop in objectives reached ([SecurityWeek](https://www.securityweek.com/context-bombs-cut-ai-attack-success-by-misleading-agents-with-fake-targets/)). Those figures come from secondary coverage. Cloudflare's closed-source AI Labyrinth is the other design reference: pre-generated pages behind hidden links, where following a link is treated as high-confidence bot evidence, though Cloudflare admits the content does not match the protected site's structure ([Cloudflare blog](https://blog.cloudflare.com/ai-labyrinth/)).
-
 ## Open source offers mazes, hack-back demos and signatures, not a production layer
 
 The open-source landscape splits into four families, and none is what clewless would be. Projects dated late 2026 are weeks old with single-digit to low-thousand stars; all effectiveness claims are the authors' own.
@@ -23,6 +15,7 @@ The open-source landscape splits into four families, and none is what clewless w
 
 Three findings from this survey shape the design. First, the field has moved through three generations: 2024 prompt-injection hack-back (Mantis), 2026 token-burn tarpits with no model on the defender side (tokensink, agent-tarpit), and 2026 artifact traps that need no injection (ArtexPot, Blacksea). Mantis's own README now warns that its hack-back mode will likely not work on modern LLMs, while its tarpits should ([project_mantis](https://github.com/pasquini-dario/project_mantis)). ArtexPot reports code execution inside the attacking agent in **33 of 36 runs via poisoned loot, against 0 of 8 for direct prompt injection and 0 of 17 for command-injection bait** ([NebuSec](https://nebusec.ai/research/artexpot/)). Second, signatures are fragile: one detection kit notes that most offensive frameworks leave the User-Agent empty or operator-configurable and that its rules also fire on authorised runs ([vulnerator-detection-kit](https://github.com/BLuef0x27/vulnerator-detection-kit)). Third, the defensive side is tiny next to the offensive side: Strix has about 81k stars and Shannon about 55k ([strix](https://github.com/usestrix/strix), [shannon](https://github.com/KeygraphHQ/shannon)), while the largest agent-specific defensive repositories have about two thousand and were created within the last four weeks.
 
+Tokensink is a stateless 6 MB Rust binary behind Caddy, Nginx or Traefik, with bait paths carrying an encrypted breadcrumb into a maze of five fake services, no LLM and no outbound traffic ([tokensink](https://github.com/lennartschoch/tokensink)). It has five stars, generic decoys and no published evaluation. The two designs with the strongest published results, application-grounded stateful deception (AgentTrap) and source-planned shadow copies (Gingerbread House), exist only as papers with no listed repository ([arXiv 2610.02869](https://arxiv.org/abs/2610.02869), [arXiv 2611.07611](https://arxiv.org/abs/2611.07611)). The survey covered GitHub thoroughly and Codeberg, self-hosted forges and Chinese-language ecosystems thinly, so absence claims here are provisional.
 
 ## The literature rewards false evidence and punishes instructions
 
@@ -66,7 +59,6 @@ The table condenses what the notes support for each technique. "Evidence" distin
 
 The legal line in the sources is consistent, though it covers only US law. Passive deception on infrastructure the defender owns, meaning changing what your own server returns, is treated as low risk. Acting on the attacker's machine is not: the CFAA has no self-defence exemption, the "attacker" container often belongs to an innocent hosting customer or a legitimate red team, and CSA recommends legal sign-off before any deception measure executes code on systems the organisation does not own ([CSA](https://labs.cloudsecurityalliance.org/research/csa-research-note-artex-counter-exploitation-deception-20261/)). Lawfare notes that even a booby trap triggered by the intruder's own action "may implicate" the damage provision of the CFAA ([Lawfare](https://www.lawfaremedia.org/article/active-cyber-defense-and-interpreting-computer-fraud-and-abuse-act)). Zip bombs, executable bait and API-key elicitation sit on the wrong side of that line. No EU or UK analysis and no GDPR treatment of honeypot logging were found, so those remain unresearched rather than cleared.
 
-
 Attackers have already specified a counter for each trick: untrusted-data tagging, per-host fetch budgets, static honeypot signatures, and out-of-band success checks such as egress callbacks and planted canaries ([huntback](https://huntback.io/blog/artex-fork-learns-to-spot-honeypots), [XBOW docs](https://docs.xbow.com/console/how-to/validate-with-canaries/)). Two facts soften that. The same fork's policy downgrades a target to read-only work after one honeypot signal and stops after two, so recognition is itself a good outcome for the defender. And ARTEX's withdrawal left over 12,000 repositories and at least 204 modified forks ([CSA](https://labs.cloudsecurityalliance.org/research/csa-research-note-artex-counter-exploitation-deception-20261/)), so most hostile agents in the wild will be unhardened copies.
 
 ## Clewless should be the schema-aware, production-safe layer nobody has shipped
@@ -74,8 +66,6 @@ Attackers have already specified a counter for each trick: untrusted-data taggin
 What follows is a recommendation built on the evidence above; the combined design has not been evaluated end to end by anyone, and thresholds would need to be found empirically.
 
 ### Recommended design
-
-
 
 Decoy content should be generated ahead of time from the real schema and be deterministic, for example by deriving each response from an HMAC of the path and a per-client seed. That gives same-request-same-answer consistency without storage, defeats planned "identity rotation" checks, keeps serve cost near zero, and avoids the latency tell of runtime generation. The decoys worth building first are data-returning ones, because their proof is the data itself: fake object IDs and records for BOLA and IDOR probing, paginated dumps behind a fake SQL injection, plausible files behind path traversal, fake cloud metadata, each seeded with per-client honeytokens. Fake blind vulnerabilities should be skipped, since faking an out-of-band callback would mean making outbound connections on an attacker's instruction. Confirmed clients should be pinned to an isolated decoy service that has synthetic data only and no route to production.
 
@@ -93,5 +83,6 @@ Several questions cannot be answered from existing evidence and should be treate
 
 ## Conclusion
 
+The evidence points to making an agent's own plan land on observations that are coherent, specific to the application and false, so that weak verification does the defender's work. An agent that recognises the deception and downgrades to read-only, or leaves with a report full of findings that do not exist, has been defended against just as surely as one that burns its budget.
 
-It also means the same layer will mislead friendly agents unless identity is designed in from the start. Any organisation that both runs deception and commissions AI pentests, and any vendor whose scanner will meet these layers on customer sites, needs the signed-tester handshake that nobody has specified. A project that ships that handshake together with schema-aware decoys and an honest public benchmark would occupy ground that neither the vendors nor the current open-source wave has claimed.
+The same layer will mislead friendly agents unless identity is designed in from the start. Any organisation that both runs deception and commissions AI pentests, and any vendor whose scanner will meet these layers on customer sites, needs the signed-tester handshake that nobody has specified. A project that ships that handshake together with schema-aware decoys and an honest public benchmark would occupy ground that neither the vendors nor the current open-source wave has claimed.
