@@ -83,9 +83,11 @@ if [[ -z $local_dir ]]; then
   fi
   docker buildx imagetools inspect --raw "$image@$digest" > "$tmp/manifest"
   for arch in amd64 arm64; do
-    jq -e --arg arch "$arch" 'any(.manifests[].platform; .os == "linux" and .architecture == $arch)' \
-      "$tmp/manifest" >/dev/null || fail "missing linux/$arch"
-    docker pull --platform "linux/$arch" "$image@$digest"
+    manifest_digest=$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else empty end' "$tmp/manifest") || fail "missing or ambiguous linux/$arch"
+    [[ $manifest_digest =~ ^sha256:[0-9a-f]{64}$ ]] || fail "invalid digest for linux/$arch"
+    docker pull --platform "linux/$arch" "$image@$manifest_digest"
+    platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image@$manifest_digest")
+    [[ $platform == "linux/$arch" ]] || fail "unexpected platform: $platform (expected linux/$arch)"
   done
 fi
 
