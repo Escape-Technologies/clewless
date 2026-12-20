@@ -95,6 +95,86 @@ printf '%s\n' 'OTHER_MARKER' >"$repo/explicit.txt"
 expect 1 "explicit --denylist is used" scripts/public-ready.sh --safety --tree --denylist "$tmp/explicit.txt"
 printf '%s\n' "$out" | grep -q 'explicit.txt:1' || fail "explicit: finding not reported"
 
+# A merge on a non-branch ref adds another name for an existing clean blob.
+# Neither parent nor the checked-out branch contains the offending path.
+source_repo=$tmp/source
+git init -q -b main "$source_repo"
+git -C "$source_repo" fast-import --quiet <<'EOF'
+blob
+mark :1
+data 5
+clean
+commit refs/heads/main
+mark :2
+committer Test <test@example.invalid> 1000000000 +0000
+data 4
+main
+M 100644 :1 0-clean
+
+commit refs/heads/side
+mark :3
+committer Test <test@example.invalid> 1000000001 +0000
+data 4
+side
+M 100644 :1 b
+
+commit refs/review/merge
+committer Test <test@example.invalid> 1000000002 +0000
+data 18
+Zzz_Private_Marker
+from :2
+merge :3
+M 100644 :1 ZZZ_PRIVATE_MARKER
+
+EOF
+git clone -q --single-branch "$source_repo" "$tmp/candidate"
+git -C "$tmp/candidate" fetch -q origin 'refs/*:refs/audit/*'
+merge=$(git -C "$tmp/candidate" rev-parse refs/audit/review/merge)
+mkdir -p "$tmp/candidate/export"
+printf '*\n' >"$tmp/candidate/export/internal-paths.txt"
+printf '%s\n' "$marker" >"$tmp/candidate/local.txt"
+expect 1 "merge on an audit ref" scripts/public-ready.sh --root "$tmp/candidate" --safety --denylist "$primary"
+for label in "path $merge:$marker" "commit $merge" "local.txt"; do
+  printf '%s\n' "$out" | grep -Fq "$label:" || fail "missing finding: $label"
+done
+
+# The real secret scanner (both scanners): a candidate's own export/internal-paths.txt exempts
+# nothing, and a secret that only a merge commit introduces is found. The token
+# is built at run time so that this file holds no secret-shaped string.
+if command -v docker >/dev/null 2>&1; then
+  token=$(printf 'AKIA%s\naws_secret_access_key = %s' Z3MSJV4WWAB7XQKE 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYzR8vL3QnTq')
+  secret_repo=$tmp/secret-source
+  git init -q -b main "$secret_repo"
+  git -C "$secret_repo" config user.name Test
+  git -C "$secret_repo" config user.email test@example.invalid
+  git -C "$secret_repo" commit -q --allow-empty -m base
+  git -C "$secret_repo" checkout -q -b side
+  printf 'side\n' >"$secret_repo/b"
+  git -C "$secret_repo" add b
+  git -C "$secret_repo" commit -q -m side
+  git -C "$secret_repo" checkout -q main
+  printf 'main\n' >"$secret_repo/a"
+  git -C "$secret_repo" add a
+  git -C "$secret_repo" commit -q -m main
+  # Evil merge: the secret is in no parent and no other commit.
+  git -C "$secret_repo" merge -q --no-commit --no-ff side
+  printf 'aws_access_key_id = %s\n' "$token" >"$secret_repo/config.txt"
+  git -C "$secret_repo" add config.txt
+  git -C "$secret_repo" commit -q -m merge
+  git -C "$secret_repo" update-ref refs/review/merge HEAD
+  git -C "$secret_repo" reset -q --hard HEAD~1
+  mkdir -p "$secret_repo/export"
+  printf '*\n' >"$secret_repo/export/internal-paths.txt"
+  printf 'aws_access_key_id = %s\n' "$token" >"$secret_repo/planted.txt"
+  expect 1 "tree scan ignores the scanned root's internal-paths.txt" "$scripts/scan-secrets.sh" --root "$secret_repo"
+  printf '%s\n' "$out" | grep -q 'planted.txt' || fail "planted file not reported"
+  rm -f "$secret_repo/planted.txt"
+  expect 1 "all-refs scan reads a merge-only blob" "$scripts/scan-secrets.sh" --root "$secret_repo" --all-refs
+  for scanner in gitleaks trufflehog; do
+    printf '%s\n' "$out" | grep -q "$scanner: .*config.txt" || fail "$scanner missed the merge-only blob"
+  done
+fi
+
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/curl" <<'EOF'
 #!/bin/sh

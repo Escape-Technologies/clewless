@@ -4,13 +4,15 @@
 #
 # Usage: scripts/scan-secrets.sh [--all-refs | --path <dir>] [--root <dir>]
 #   (no mode)      the working tree: tracked and untracked files that git does
-#                  not ignore, without the paths of export/internal-paths.txt
+#                  not ignore. Only when --root is this repository are the
+#                  paths of its export/internal-paths.txt left out; any other
+#                  root is scanned whole, and no file of the scanned root
+#                  decides what is skipped
 #   --path <dir>   the same, limited to the files under <dir>
 #   --all-refs     every commit reachable from any ref (branches, remotes, tags,
 #                  stash); no path is left out of the history scan
 #   --root <dir>   the tree to check (default: this repository); a directory
-#                  that is not a git repository is scanned whole, minus the
-#                  paths of its export/internal-paths.txt
+#                  that is not a git repository is scanned whole
 #
 # Exit 0: no finding outside the allowlist of .gitleaks.toml. Exit 1: at least
 # one finding. Exit 2: usage or scanner error. Findings are printed as rule,
@@ -58,13 +60,29 @@ if [[ $mode == refs ]]; then
   git clone -q --mirror "$root" "$work/repo/.git"
   git -C "$work/repo/.git" config core.bare false
   git -C "$work/repo" read-tree --empty
-  gitleaks_args=(git --log-opts=--all /repo)
-  trufflehog_args=(git file:///repo)
   echo "==> scanning every ref: $(git -C "$work/repo/.git" rev-list --all | wc -l) commits, $(git -C "$work/repo/.git" for-each-ref | wc -l) refs"
+  # `git log -p` shows no diff for a merge commit, so a blob that only a merge
+  # introduces would go unread. gitleaks is asked for merge diffs with -m;
+  # trufflehog cannot be, so each merge also becomes a plain commit per parent
+  # (the merge's tree on top of that parent) under refs/scan/ of the scratch
+  # mirror, which both scanners then read as an ordinary diff.
+  export GIT_AUTHOR_NAME=scan GIT_AUTHOR_EMAIL=scan@invalid GIT_COMMITTER_NAME=scan GIT_COMMITTER_EMAIL=scan@invalid
+  while read -r merge parents; do
+    index=0
+    for parent in $parents; do
+      index=$((index + 1))
+      synthetic=$(git -C "$work/repo/.git" commit-tree "$merge^{tree}" -p "$parent" -m "merge $merge against parent $index")
+      git -C "$work/repo/.git" update-ref "refs/scan/$merge-$index" "$synthetic"
+    done
+  done < <(git -C "$work/repo/.git" rev-list --all --merges --parents)
+  gitleaks_args=(git '--log-opts=--all -m' /repo)
+  trufflehog_args=(git file:///repo)
 else
-  # Copy the public tree, so that ignored files, .git and the internal paths
-  # listed in export/internal-paths.txt (D-45) are not scanned.
-  python3 - "$root" "${path:-$root}" "$work/repo" <<'PYTHON'
+  # Copy the tree, so that ignored files and .git are not scanned. The internal
+  # paths listed in this repository's export/internal-paths.txt (D-45) are left
+  # out only of a scan of this repository; a root that is not this repository
+  # is public candidate material and its own files exempt nothing.
+  python3 - "$root" "${path:-$root}" "$work/repo" "$here" <<'PYTHON'
 import fnmatch
 import os
 from pathlib import Path
@@ -73,9 +91,10 @@ import subprocess
 import sys
 
 root, scope, dest = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-listing = root / "export/internal-paths.txt"
+here = Path(sys.argv[4])
+listing = here / "export/internal-paths.txt"
 excludes = []
-if listing.exists():
+if root.resolve() == here.resolve() and listing.exists():
     excludes = [line.strip().rstrip("/") for line in listing.read_text().splitlines()
                 if line.strip() and not line.lstrip().startswith("#")]
 

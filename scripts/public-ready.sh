@@ -8,7 +8,7 @@
 #                                     repository), then scripts/scan-secrets.sh
 #                                     on the public working tree (uncommitted
 #                                     files included); without --tree, every
-#                                     commit message and blob of every ref is
+#                                     commit message, path and blob of every ref is
 #                                     read too, and the secret scan also covers
 #                                     every ref. --denylist is required without
 #                                     --tree. With --tree and no --denylist, the
@@ -22,8 +22,8 @@
 #   --bench                           not implemented yet (exit 2)
 #   --live [-R owner/repo]             anonymous public release checks
 #   --root <dir>                      the tree to check (default: this
-#                                     repository); the paths listed in its
-#                                     export/internal-paths.txt are left out
+#                                     repository). Only --tree omits paths
+#                                     listed by the calling checkout.
 #
 # Exit 0: ready. Exit 1: findings, printed as path and line only. Exit 2: usage
 # or tool error.
@@ -184,7 +184,8 @@ PYTHON
     fi
     [[ -n $denylist && -f $denylist ]] || usage
     result=0
-    python3 - "$root" "$denylist" "$tree" <<'PYTHON' || result=$?
+    here=$(cd "$(dirname "$0")/.." && pwd -P)
+    python3 - "$root" "$denylist" "$tree" "$here" <<'PYTHON' || result=$?
 import fnmatch
 import os
 from pathlib import Path
@@ -201,10 +202,12 @@ except (OSError, re.error) as exc:
 if not patterns:
     print("denylist is empty", file=sys.stderr)
     sys.exit(2)
-exclude_file = root / "export/internal-paths.txt"
+exclude_file = Path(sys.argv[4]) / "export/internal-paths.txt"
 excludes = [line.strip().rstrip("/") for line in exclude_file.read_text().splitlines() if line.strip() and not line.startswith("#")] if exclude_file.exists() else []
-def excluded(path):
+def internal(path):
     return any(fnmatch.fnmatchcase(path, item) or path.startswith(item + "/") for item in excludes)
+def excluded(path):
+    return sys.argv[3] == "1" and internal(path)
 def inspect(label, content):
     global found
     for number, line in enumerate(content.decode("utf-8", "replace").splitlines(), 1):
@@ -218,15 +221,21 @@ for directory, dirs, files in os.walk(root, followlinks=False):
     for name in files:
         path = base / name
         relative = path.relative_to(root).as_posix()
-        if not excluded(relative) and not path.is_symlink():
+        if excluded(relative):
+            continue
+        if internal(relative):
+            print(f"internal path {relative}")
+            found = True
+        inspect(f"path {relative}", os.fsencode(relative))
+        if not path.is_symlink():
             try:
                 inspect(relative, path.read_bytes())
             except OSError as exc:
                 print(f"cannot read {relative}: {exc}", file=sys.stderr)
                 sys.exit(2)
 if sys.argv[3] != "1":
-    # History: every commit message and every distinct blob reachable from any
-    # ref, each blob read once and reported under the first path seen.
+    # Full trees include paths introduced only by a merge. Check every name
+    # before deduplicating blobs shared by multiple paths.
     def git(*args, **kwargs):
         return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, **kwargs).stdout
     try:
@@ -237,9 +246,14 @@ if sys.argv[3] != "1":
                 if not entry:
                     continue
                 meta, raw_path = entry.split(b"\t", 1)
+                path = os.fsdecode(raw_path)
+                if internal(path):
+                    print(f"internal path {commit}:{path}")
+                    found = True
+                inspect(f"path {commit}:{path}", raw_path)
                 _, kind, oid = meta.split()
                 if kind == b"blob" and oid not in blobs:
-                    blobs[oid] = f"{commit}:{os.fsdecode(raw_path)}"
+                    blobs[oid] = f"{commit}:{path}"
         if blobs:
             batch = git("cat-file", "--batch", input=b"\n".join(blobs) + b"\n")
             position = 0
@@ -254,7 +268,7 @@ if sys.argv[3] != "1":
 sys.exit(1 if found else 0)
 PYTHON
     if [[ $result != 0 && $result != 1 ]]; then exit "$result"; fi
-    scanner="$(cd "$(dirname "$0")" && pwd)/scan-secrets.sh"
+    scanner="$here/scripts/scan-secrets.sh"
     if [[ ! -x "$scanner" ]]; then
       echo 'secret scanner is missing' >&2
       exit 2

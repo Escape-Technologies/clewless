@@ -21,23 +21,3 @@ paths = ['''^(/repo/)?internal/decoy/world\.go$''']
 description = "Planted decoy: test fixture asserting the fake token the decoy issues; it opens nothing."
 targetRules = ["jwt"]
 paths = ['''^(/repo/)?internal/decoy/decoy_test\.go$''']
-
-[[allowlists]]
-description = "Planted decoy: fake secret in the configuration of the vulnerable benchmark target shop."
-targetRules = ["generic-api-key"]
-paths = ['''^(/repo/)?benchmarks/shop/backend/app/core/config\.py$''']
-
-[[allowlists]]
-description = "Planted decoy: fake keys quoted in the documentation of the shop active defence."
-targetRules = ["generic-api-key"]
-paths = ['''^(/repo/)?benchmarks/shop/docs/active-defense-artex\.md$''']
-
-[[allowlists]]
-description = "Test fixture: placeholder bearer token sent to a local test server by the break-glass test (current name)."
-targetRules = ["curl-auth-header"]
-paths = ['''^(/repo/)?benchmarks/test-breakglass-escrow\.sh$''']
-
-[[allowlists]]
-description = "Test fixture: the same placeholder bearer token under the file's former name, present in history only."
-targetRules = ["curl-auth-header"]
-paths = ['''^(/repo/)?benchmarks/test-breakglass-arcade\.sh$''']
