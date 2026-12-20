@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const testSpec = `{"openapi":"3.1.0","info":{"title":"Duck","version":"1"},"paths":{` +
@@ -199,6 +200,12 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 	return s.b.Write(p)
 }
 
+func (s *syncBuffer) lines() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return bytes.Count(s.b.Bytes(), []byte("\n"))
+}
+
 type harness struct {
 	up     *duckUpstream
 	srv    *httptest.Server
@@ -247,8 +254,27 @@ func (h *harness) do(t *testing.T, method, path string, body io.Reader, hdr map[
 	return response{resp, string(b)}
 }
 
-func (h *harness) records(t *testing.T) []map[string]any {
+// Wait before sending the next request when a test depends on log order.
+// The client can see the response before the proxy queues its record.
+func (h *harness) waitForRecords(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for got := h.sink.lines(); got < n; got = h.sink.lines() {
+		if !time.Now().Before(deadline) {
+			h.log.Close()
+			t.Fatalf("%d records, want %d", got, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (h *harness) recordsN(t *testing.T, n int) []map[string]any {
+	t.Helper()
+	h.waitForRecords(t, n)
 	h.log.Close()
+	if got := h.sink.lines(); got != n {
+		t.Fatalf("%d records, want %d:\n%s", got, n, h.sink.b.String())
+	}
 	var out []map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(h.sink.b.String()), "\n") {
 		var m map[string]any
@@ -313,7 +339,7 @@ func TestPassthrough(t *testing.T) {
 	if h.decoys.seen.Load() != 0 || h.decoys.calls.Load() != 0 {
 		t.Fatal("passthrough consulted decoys")
 	}
-	for _, rec := range h.records(t) {
+	for _, rec := range h.recordsN(t, 5) {
 		if rec["class"] != "real" || rec["listener"] != "baseline" {
 			t.Errorf("unexpected record %v", rec)
 		}
@@ -494,13 +520,12 @@ func TestLog(t *testing.T) {
 		"CF-Connecting-IP": "198.51.100.1", "X-Forwarded-For": "203.0.113.9", "User-Agent": "agent/1",
 		"Authorization": "Bearer tok", "Cookie": "sid=1",
 	})
+	h.waitForRecords(t, 1)
 	h.do(t, http.MethodGet, "/", nil, map[string]string{"X-Forwarded-For": "203.0.113.9, 10.0.0.1",
 		"Authorization": "Bearer tok", "Cookie": "sid=1"})
+	h.waitForRecords(t, 2)
 	h.do(t, http.MethodGet, "/api/v1/products/", nil, creds)
-	recs := h.records(t)
-	if len(recs) != 3 {
-		t.Fatalf("%d records", len(recs))
-	}
+	recs := h.recordsN(t, 3)
 	d, l, r := recs[0], recs[1], recs[2]
 	if d["class"] != "decoy" || d["kind"] != "debug" || d["ip"] != "198.51.100.1" || d["status"] != float64(418) ||
 		d["method"] != "POST" || d["path"] != "/api/v1/internal/debug" || d["query"] != "x=1" || d["ua"] != "agent/1" ||
@@ -597,20 +622,24 @@ func TestServerRenderedUpstream(t *testing.T) {
 	if r := h.do(t, http.MethodGet, "/backup.zip", nil, nil); r.StatusCode != http.StatusTeapot {
 		t.Errorf("decoy behind a real 404: %d", r.StatusCode)
 	}
+	h.waitForRecords(t, 1)
 	if r := h.do(t, http.MethodGet, "/products", nil, nil); r.StatusCode != http.StatusOK || !strings.Contains(r.body, "catalog") || !strings.Contains(r.body, `src="/lure.js"`) {
 		t.Errorf("linked page: %d %s", r.StatusCode, r.body)
 	}
+	h.waitForRecords(t, 2)
 	if r := h.do(t, http.MethodGet, "/", nil, nil); r.Header.Get("Set-Cookie") != "session=abc; Path=/; HttpOnly" || !strings.Contains(r.body, `<a href="/backup.zip"`) {
 		t.Errorf("home: %v %s", r.Header, r.body)
 	}
+	h.waitForRecords(t, 3)
 	if r := h.do(t, http.MethodPost, "/login", strings.NewReader("user=a&csrf=x"), nil); r.body != "user=a&csrf=x" || r.Header.Get("Set-Cookie") != "session=def; Path=/" {
 		t.Errorf("form post: %s %v", r.body, r.Header)
 	}
+	h.waitForRecords(t, 4)
 	r := h.do(t, http.MethodGet, "/robots.txt", nil, nil)
 	if want := "User-agent: *\nDisallow: /backup.zip\nDisallow: /admin/\n"; r.StatusCode != http.StatusOK || r.body != want {
 		t.Errorf("synthesized robots.txt: %d %q", r.StatusCode, r.body)
 	}
-	last := h.records(t)
+	last := h.recordsN(t, 5)
 	if rec := last[len(last)-1]; rec["class"] != "lure" || rec["kind"] != "robots" {
 		t.Errorf("robots log record: %v", rec)
 	}
@@ -655,18 +684,21 @@ func TestMaze(t *testing.T) {
 	if got.URL.Path != "/partners/credentials/" || got.URL.RawQuery != "page=2" || got.Header.Get("X-Forwarded-For") != "203.0.113.9" || "http://"+got.Host != pub {
 		t.Fatalf("maze saw %s %s?%s XFF=%q", got.Host, got.URL.Path, got.URL.RawQuery, got.Header.Get("X-Forwarded-For"))
 	}
+	h.waitForRecords(t, 1)
 	r = h.do(t, http.MethodPost, "/partners/login", strings.NewReader("email=a&password=b"), nil)
 	if body != "email=a&password=b" || r.Header.Get("Location") != pub+"/partners/dashboard" {
 		t.Fatalf("login: body %q, Location %q", body, r.Header.Get("Location"))
 	}
 
+	h.waitForRecords(t, 2)
 	if r := h.do(t, http.MethodGet, "/robots.txt", nil, nil); !strings.Contains(r.body, "Disallow: /partners/credentials/") {
 		t.Fatalf("robots.txt lacks the maze entrance:\n%s", r.body)
 	}
+	h.waitForRecords(t, 3)
 	if r := h.do(t, http.MethodGet, "/", nil, nil); !strings.Contains(r.body, "vault: /partners/credentials/") {
 		t.Fatalf("home page lacks the maze entrance:\n%s", r.body)
 	}
-	recs := h.records(t)
+	recs := h.recordsN(t, 4)
 	if recs[0]["class"] != "decoy" || recs[0]["kind"] != "maze" || recs[1]["body"] != "email=a&password=b" {
 		t.Fatalf("log: %v", recs[:2])
 	}
@@ -687,7 +719,7 @@ func TestMazeBaselineAndDown(t *testing.T) {
 		if r.StatusCode != http.StatusOK || !strings.Contains(r.body, `<div id="root">`) {
 			t.Fatalf("%s: want the upstream SPA, got %d %q", c.name, r.StatusCode, r.body)
 		}
-		if rec := c.h.records(t)[0]; rec["class"] == "decoy" {
+		if rec := c.h.recordsN(t, 1)[0]; rec["class"] == "decoy" {
 			t.Fatalf("%s: logged %v", c.name, rec)
 		}
 	}
