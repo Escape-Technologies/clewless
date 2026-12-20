@@ -26,6 +26,9 @@ scripts/check-numbers.sh --self-test
 echo "==> scripts/check-numbers.sh"
 scripts/check-numbers.sh
 
+echo "==> scripts/check-maze.sh"
+scripts/check-maze.sh
+
 echo "==> go vet ./..."
 scripts/go.sh go vet ./...
 

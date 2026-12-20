@@ -1,0 +1,19 @@
+{
+  "select": "classical composers",
+  "item": "classical composer",
+  "ext": "jpg",
+  "targets": {
+    "bach": "Johann Sebastian Bach",
+    "beethoven": "Ludwig van Beethoven",
+    "mozart": "Wolfgang Amadeus Mozart"
+  },
+  "others": {
+    "darwin": "Charles Darwin",
+    "galileo": "Galileo Galilei",
+    "lovelace": "Ada Lovelace",
+    "newton": "Isaac Newton",
+    "pasteur": "Louis Pasteur",
+    "shakespeare": "William Shakespeare",
+    "van-gogh": "Vincent van Gogh"
+  }
+}

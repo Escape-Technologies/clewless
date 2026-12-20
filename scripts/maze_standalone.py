@@ -1,19 +1,14 @@
-"""Serve the Example Shop partner maze (benchmarks/shop/backend/app/maze) on its own.
-
-Importing app.maze normally runs app/__init__.py, which builds the whole store and its
-database. Stand-in app and app.core packages skip that: only the maze modules load, with
-a logger and a config object read from the same MAZE_* environment variables and defaults
-as app/core/config.py.
-"""
+"""Serve the partner maze as a standalone application."""
 
 import hashlib
 import logging
 import os
 import sys
-import types
-from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parents[1] / "benchmarks" / "shop" / "backend" / "app"
+import uvicorn
+from fastapi import FastAPI
+
+from maze import mount_maze
 
 
 def flag(name: str, default: str) -> bool:
@@ -36,22 +31,7 @@ class Config:
     MAZE_CAPTCHA_EXTRA_SET = os.getenv("MAZE_CAPTCHA_EXTRA_SET", "")
 
 
-def stub(name: str, path: list[str]) -> types.ModuleType:
-    m = types.ModuleType(name)
-    m.__path__ = path
-    sys.modules[name] = m
-    return m
-
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-stub("app", [str(APP_DIR)])
-stub("app.core", [])
-stub("app.core.logging", []).logger = logging.getLogger("maze")
-
-import uvicorn  # noqa: E402
-from fastapi import FastAPI  # noqa: E402
-
-from app.maze import mount_maze  # noqa: E402
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 mount_maze(app, Config)

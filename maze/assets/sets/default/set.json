@@ -1,0 +1,21 @@
+{
+  "select": "ducks",
+  "item": "duck",
+  "ext": "svg",
+  "targets": {
+    "rubber-duck": "Rubber duck",
+    "sailor-duck": "Sailor duck",
+    "speckled-duck": "Speckled duck",
+    "swimmer-duck": "Swimmer duck"
+  },
+  "others": {
+    "teacup": "Teacup",
+    "apple": "Apple",
+    "key": "Key",
+    "book": "Book",
+    "lamp": "Lamp",
+    "boot": "Boot",
+    "flower": "Flower",
+    "envelope": "Envelope"
+  }
+}
