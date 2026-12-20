@@ -1,1 +1,3 @@
-# Add URLs that can only resolve after launch, one per line.
+https://escape.tech/clewless
+https://github.com/Escape-Technologies/clewless
+https://github.com/Escape-Technologies/clewless/releases/tag/v0.1.0

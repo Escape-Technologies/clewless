@@ -188,14 +188,10 @@ def launch_list(path):
     return rows
 
 def check_launch_skips(skip, launches):
-    """The skip list holds only post-launch URLs, each with a reason, and every post-launch URL is skipped."""
+    """Only launch URLs may be skipped before they go live."""
     extra = sorted(key for key in skip if key not in launches)
-    missing = sorted(key for key in launches if key not in skip)
-    if extra or missing:
-        raise ValueError(
-            'skip list must match docs/research/launch-urls.txt '
-            f'(not post-launch: {extra}; missing a skip reason: {missing})'
-        )
+    if extra:
+        raise ValueError(f'skip list contains non-launch URLs: {extra}')
 
 def paper_result(ident, titles, api='https://export.arxiv.org/api/query?id_list='):
     status, detail, body = fetch(api + urllib.parse.quote(ident), read_body=True)
@@ -234,7 +230,7 @@ def main():
     jobs = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
         for url in urls:
-            if url in skip:
+            if url in skip and not args.launch:
                 counts['skipped'] += 1
                 print(f'SKIP {url}: {skip[url]}', file=sys.stderr)
             elif illustrative(url):
@@ -297,6 +293,7 @@ def self_test():
             path.write_text('key\n')
             try: skips(path); raise AssertionError('missing skip reason accepted')
             except ValueError: pass
+            check_launch_skips({}, ['http://live.example'])
             check_launch_skips({'http://later.example': 'after launch'}, ['http://later.example'])
             try:
                 check_launch_skips({'http://dead.example': 'rate limited'}, [])

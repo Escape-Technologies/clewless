@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,6 +33,13 @@ import (
 )
 
 var version = "dev"
+
+func resolveVersion(linked, module string) string {
+	if linked == "dev" && module != "" && module != "(devel)" {
+		return module
+	}
+	return linked
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -69,7 +77,11 @@ func run() error {
 	})
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("clewless", version)
+		var moduleVersion string
+		if info, ok := debug.ReadBuildInfo(); ok {
+			moduleVersion = info.Main.Version
+		}
+		fmt.Println("clewless", resolveVersion(version, moduleVersion))
 		return nil
 	}
 
