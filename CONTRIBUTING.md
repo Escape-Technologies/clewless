@@ -15,8 +15,6 @@ scripts/check.sh --race
 
 The clewless module stays on the Go standard library. Do not add a third-party dependency to the root `go.mod`.
 
-The Example Shop benchmark under `benchmarks/shop` is a separate application. It keeps its own manifests (`backend/requirements.txt`, `frontend/package.json`, `escrow/go.mod`). A change there does not relax the rule for the clewless module.
-
 ## Commits
 
 Use a conventional commit subject:

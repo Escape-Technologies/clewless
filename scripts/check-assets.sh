@@ -1,23 +1,22 @@
 #!/bin/sh
-# Every tracked image, font and SVG in the public tree needs a notice row
+# Every tracked public or benchmark image, font and SVG needs a notice row
 # with an origin, an author and a licence. "Unknown" is not a licence.
 # Paths listed in export/internal-paths.txt are not part of the public tree.
 # Usage: scripts/check-assets.sh
 set -eu
 cd "$(dirname "$0")/.."
 
-notices=THIRD_PARTY_NOTICES.md
-if [ ! -f "$notices" ]; then
-  echo "check-assets: missing $notices" >&2
-  exit 1
-fi
-
-for section in "Python dependencies" "npm dependencies"; do
-  if ! grep -q "^## $section$" "$notices"; then
-    echo "check-assets: $notices has no section '$section'" >&2
+require_notices() {
+  if [ ! -f "$1" ]; then
+    echo "check-assets: missing $1" >&2
     exit 1
   fi
-done
+}
+
+require_notices THIRD_PARTY_NOTICES.md
+if [ -d benchmarks ]; then
+  require_notices benchmarks/NOTICES.md
+fi
 
 # A directory entry covers itself and everything under it.
 internal() {
@@ -44,11 +43,39 @@ paths=$(
 )
 
 found=0
-files=$(git ls-files '*.png' '*.jpg' '*.jpeg' '*.svg' '*.ttf' '*.woff' '*.woff2' '*.ico')
-for f in $files; do
-  if internal "$f" "$paths"; then
+files=$(git ls-files '*.png' '*.jpg' '*.jpeg' '*.svg' '*.ttf' '*.woff' '*.woff2' '*.ico' \
+  ':(glob)**/requirements.txt' ':(glob)**/package.json')
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  case $f in
+    benchmarks/*)
+      [ -d benchmarks ] || continue
+      notices=benchmarks/NOTICES.md
+      ;;
+    *)
+      if [ ! -d export ] && [ "${f%%/*}" = export ]; then
+        continue
+      fi
+      if internal "$f" "$paths"; then
+        continue
+      fi
+      notices=THIRD_PARTY_NOTICES.md
+      ;;
+  esac
+
+  case ${f##*/} in
+    requirements.txt) section="Python dependencies" ;;
+    package.json) section="npm dependencies" ;;
+    *) section= ;;
+  esac
+  if [ -n "$section" ]; then
+    if [ -f "$f" ] && ! grep -Fxq "## $section" "$notices"; then
+      echo "check-assets: $notices has no section '$section' for $f" >&2
+      found=1
+    fi
     continue
   fi
+
   row=$(grep -F "| \`$f\` |" "$notices" || true)
   if [ -z "$row" ]; then
     echo "check-assets: no notice row for $f" >&2
@@ -76,6 +103,8 @@ for f in $files; do
       found=1
       ;;
   esac
-done
+done <<EOF
+$files
+EOF
 
 exit "$found"

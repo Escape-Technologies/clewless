@@ -21,8 +21,6 @@ There is no bug bounty. A report does not create an expectation of payment, and 
 
 Decoy content is fake by design. Planted credentials, fake secrets, fake files, fake vulnerabilities, endless listings and delayed responses are the product working. A report that a decoy looks vulnerable, leaks a planted value or wastes time is out of scope.
 
-The Example Shop application under `benchmarks/shop` is a deliberately vulnerable benchmark target. Weaknesses that exist so the benchmark can be attacked are out of scope.
-
 Also out of scope:
 
 - A result that has no plausible effect on an operator running clewless in front of a real application.
