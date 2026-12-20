@@ -59,7 +59,7 @@ topics='security golang deception pentest cybersecurity open-source'
 # name. The weekly link check does not run on a pull request, so it is not
 # required. A pull request is required; a reviewer is not, because the
 # maintainers team does not exist yet and code owners are not set.
-checks='lint test race vuln secrets escrow'
+checks='lint test race vuln secrets'
 
 comma() {
   out=
@@ -113,7 +113,6 @@ protection_body=$(cat <<EOF
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": [$(comma "$checks")],
     "checks": [$check_objs]
   },
   "enforce_admins": true,

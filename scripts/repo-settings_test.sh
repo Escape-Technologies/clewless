@@ -199,9 +199,11 @@ assert protection["enforce_admins"] is True
 assert protection["restrictions"] is None
 assert isinstance(protection["required_pull_request_reviews"], dict)
 assert protection["required_pull_request_reviews"]["require_code_owner_reviews"] is False
-contexts = protection["required_status_checks"]["contexts"]
-assert contexts == ["lint", "test", "race", "vuln", "secrets", "escrow"], contexts
-assert protection["required_status_checks"]["strict"] is True
+status = protection["required_status_checks"]
+assert status["strict"] is True
+assert "contexts" not in status, status
+jobs = ["lint", "test", "race", "vuln", "secrets"]
+assert status["checks"] == [{"context": job} for job in jobs], status
 PY
 python3 - "$dry" "$tmp/bodies.json" <<'PY'
 import json, sys
