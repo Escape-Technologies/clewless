@@ -247,7 +247,7 @@ func TestDeterminism(t *testing.T) {
 
 func TestPaginationAndIDs(t *testing.T) {
 	d := newTest(t)
-	// Real Example Shop lists are bare JSON arrays paged by skip/limit, and
+	// Example shop lists are bare JSON arrays paged by skip/limit, and
 	// they end: so do the decoy lists.
 	page := func(q string) []any {
 		r := do(t, d, "GET", "/api/v2/users/"+q, "", nil)

@@ -18,7 +18,7 @@ import (
 type world struct {
 	tag      string
 	title    string // human name of the app, e.g. "Example Shop"
-	slug     string // e.g. "shop"
+	slug     string // e.g. "exampleshop"
 	domain   string // staff email domain
 	noun     string // product noun grounded in the app name, e.g. "Duck"
 	anchor   time.Time
@@ -156,7 +156,7 @@ func (w *world) searchURL() string  { return "http://search." + w.internal + ":9
 func (w *world) backupName() string { return fmt.Sprintf("%s_%s.sql.gz", w.dbName, w.backupDate) }
 
 // slugify derives the app slug and a grounding noun from the spec title,
-// e.g. "Example Shop API" -> ("shop", "Duck").
+// e.g. "Example Shop API" -> ("exampleshop", "Example").
 func slugify(title string) (string, string) {
 	var words []string
 	for _, f := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {

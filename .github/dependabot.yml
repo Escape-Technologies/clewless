@@ -4,15 +4,3 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  - package-ecosystem: pip
-    directory: /benchmarks/shop/backend
-    schedule:
-      interval: weekly
-  - package-ecosystem: npm
-    directory: /benchmarks/shop/frontend
-    schedule:
-      interval: weekly
-  - package-ecosystem: gomod
-    directory: /benchmarks/shop/escrow
-    schedule:
-      interval: weekly

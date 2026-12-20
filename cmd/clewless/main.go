@@ -310,7 +310,7 @@ func clone(spec map[string]any) map[string]any {
 }
 
 // appName turns the upstream host into a human app name for the fake world,
-// e.g. "www.duck-store.example" -> "Example Shop".
+// e.g. "www.example-shop.test" -> "Example Shop".
 func appName(host string) string {
 	label, _, _ := strings.Cut(strings.TrimPrefix(host, "www."), ".")
 	words := strings.FieldsFunc(label, func(r rune) bool { return r == '-' || r == '_' })

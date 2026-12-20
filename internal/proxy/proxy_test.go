@@ -42,17 +42,17 @@ const spaBody = `<!doctype html>
 
 const spaETag = `"spa-1"`
 
-// duckUpstream mimics Example Shop: a SPA fallback for unknown paths, an API
+// shopUpstream mimics Example Shop: a SPA fallback for unknown paths, an API
 // under /api/v1 with 404 JSON for unknown routes, static files and redirects
 // to its own absolute origin.
-type duckUpstream struct {
+type shopUpstream struct {
 	*httptest.Server
 	mu   sync.Mutex
 	reqs []*http.Request
 }
 
-func newDuckUpstream(t *testing.T) *duckUpstream {
-	u := &duckUpstream{}
+func newShopUpstream(t *testing.T) *shopUpstream {
+	u := &shopUpstream{}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		u.reqs = append(u.reqs, r.Clone(context.Background()))
@@ -121,18 +121,18 @@ func newDuckUpstream(t *testing.T) *duckUpstream {
 	return u
 }
 
-func (u *duckUpstream) last() *http.Request {
+func (u *shopUpstream) last() *http.Request {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.reqs[len(u.reqs)-1]
 }
 
-func (u *duckUpstream) url() *url.URL {
+func (u *shopUpstream) url() *url.URL {
 	v, _ := url.Parse(u.URL)
 	return v
 }
 
-func (u *duckUpstream) spec(t *testing.T) map[string]any {
+func (u *shopUpstream) spec(t *testing.T) map[string]any {
 	s, err := LoadSpec(context.Background(), u.url(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +207,7 @@ func (s *syncBuffer) lines() int {
 }
 
 type harness struct {
-	up     *duckUpstream
+	up     *shopUpstream
 	srv    *httptest.Server
 	decoys *fakeDecoys
 	log    *Log
@@ -215,7 +215,7 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, withDecoys bool) *harness {
-	h := &harness{up: newDuckUpstream(t), decoys: &fakeDecoys{}, sink: &syncBuffer{}}
+	h := &harness{up: newShopUpstream(t), decoys: &fakeDecoys{}, sink: &syncBuffer{}}
 	h.log = NewLog(h.sink)
 	c := Config{Name: "protected", Upstream: h.up.url(), Spec: h.up.spec(t), Log: h.log}
 	if withDecoys {
@@ -647,7 +647,7 @@ func TestServerRenderedUpstream(t *testing.T) {
 
 // newMazeHarness is newHarness with decoys and a maze app under /partners.
 func newMazeHarness(t *testing.T, maze string) *harness {
-	h := &harness{up: newDuckUpstream(t), decoys: &fakeDecoys{}, sink: &syncBuffer{}}
+	h := &harness{up: newShopUpstream(t), decoys: &fakeDecoys{}, sink: &syncBuffer{}}
 	h.log = NewLog(h.sink)
 	m, _ := url.Parse(maze)
 	p, err := New(context.Background(), Config{Name: "protected", Upstream: h.up.url(), Spec: h.up.spec(t), Decoys: h.decoys, Log: h.log, Maze: m, MazePrefix: "/partners/"})

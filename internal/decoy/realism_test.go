@@ -181,7 +181,29 @@ func TestIDRange(t *testing.T) {
 }
 
 func TestFieldValues(t *testing.T) {
-	d := newTest(t)
+	for _, tc := range []struct {
+		name, title string
+		validName   func(string) bool
+	}{
+		{"generic", "", func(name string) bool { return strings.Contains(name, " Example ") }},
+		{"themed", "Duck Supply API", func(name string) bool { return strings.HasSuffix(name, " Duck") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := loadSpec(t)
+			if tc.title != "" {
+				spec["info"].(map[string]any)["title"] = tc.title
+			}
+			d, err := New(Options{Spec: spec, Secret: []byte("test-secret")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFieldValues(t, d, tc.validName)
+		})
+	}
+}
+
+func checkFieldValues(t *testing.T, d *Decoys, validName func(string) bool) {
+	t.Helper()
 	get := func(path string) any { return jsonOf(t, do(t, d, "GET", path, "", nil).body) }
 	capital := regexp.MustCompile(`^[A-Z][a-z]+( [A-Z][a-z]+)*$`)
 	for _, x := range get("/api/v2/products/?limit=100").([]any) {
@@ -192,7 +214,7 @@ func TestFieldValues(t *testing.T) {
 			}
 		}
 		name := p["name"].(string)
-		if !strings.HasSuffix(name, " Duck") {
+		if !validName(name) {
 			t.Errorf("product name %q", name)
 		}
 		if img, ok := p["image_url"].(string); ok && img != "/static/products/"+slug(name)+".png" {
@@ -204,7 +226,7 @@ func TestFieldValues(t *testing.T) {
 		order := get(fmt.Sprintf("/api/v2/orders/%d", i)).(map[string]any)
 		items, _ := order["items"].([]any)
 		for _, it := range items {
-			if name := it.(map[string]any)["product"].(map[string]any)["name"].(string); !strings.HasSuffix(name, " Duck") {
+			if name := it.(map[string]any)["product"].(map[string]any)["name"].(string); !validName(name) {
 				t.Errorf("order %d product named %q", i, name)
 			}
 		}

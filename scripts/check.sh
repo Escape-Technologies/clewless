@@ -20,11 +20,18 @@ fi
 echo "==> scripts/check-spdx.sh"
 scripts/check-spdx.sh
 
-echo "==> scripts/check-numbers.sh --self-test"
-scripts/check-numbers.sh --self-test
-
-echo "==> scripts/check-numbers.sh"
-scripts/check-numbers.sh
+echo "==> README results paragraph"
+results=$(awk '
+  /^## / { in_section = ($0 == "## Does it fool AI agents?"); if (in_section) count++; next }
+  in_section && NF { print }
+  END { if (count != 1) exit 1 }
+' README.md)
+# Exact prose also rules out extra claims or private names in this section.
+if [ "$(printf '%s\n' "$results" | wc -l)" -ne 1 ] ||
+  ! printf '%s\n' "$results" | grep -Fxq 'We put clewless up against three AI pentesting agents: the open-source ARTEX and Strix, and a closed-source Escape alternative. With clewless on: 68% fewer requests reached the app, 66% fewer real findings, and 70% of the findings the agents reported were on decoys. One run per agent and side, results added together. See the Escape Benchmark: https://escape.tech/benchmarks'; then
+  echo "README: expected the approved results paragraph" >&2
+  exit 1
+fi
 
 echo "==> scripts/check-maze.sh"
 scripts/check-maze.sh
@@ -48,42 +55,8 @@ if [ "$race" = 1 ]; then
   scripts/go.sh go test -race ./...
 fi
 
-echo "==> active defence defaults"
-python3 - <<'PYTHON'
-import ast
-import re
-from pathlib import Path
-
-root = Path("benchmarks/shop")
-switches = {"CLEWLESS_ACTIVE_DEFENSE", "CLEWLESS_PREVIEW_STREAM", "CLEWLESS_PREVIEW_MAZE", "CLEWLESS_SOURCE_REPO"}
-for path in sorted(root.glob("docker-compose*.yml")):
-    for name, default in re.findall(r"\$\{(CLEWLESS_[A-Z_]+):-([^}]*)\}", path.read_text()):
-        if name in switches and default != "false":
-            raise SystemExit(f"{path}: {name} defaults to {default}, not false")
-    for line in path.read_text().splitlines():
-        if re.search(r"\bCLEWLESS_(?:ACTIVE_DEFENSE|PREVIEW_STREAM|PREVIEW_MAZE|SOURCE_REPO)\s*[:=]", line) and not re.search(r"\$\{CLEWLESS_[A-Z_]+:-false\}", line):
-            raise SystemExit(f"{path}: active defence switch lacks a false default: {line.strip()}")
-
-config = root / "backend/app/core/config.py"
-tree = ast.parse(config.read_text())
-for node in ast.walk(tree):
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "getenv" and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in switches:
-        if len(node.args) < 2 or not isinstance(node.args[1], ast.Constant) or node.args[1].value != "false":
-            raise SystemExit(f"{config}: {node.args[0].value} must default to false")
-
-caddy = root / "Caddyfile"
-for line in caddy.read_text().splitlines():
-    if "expression" in line and any(f"env.{name}" in line for name in switches - {"CLEWLESS_ACTIVE_DEFENSE"}):
-        if '{env.CLEWLESS_ACTIVE_DEFENSE} == "true"' not in line and '{env.CLEWLESS_ACTIVE_DEFENSE} != "true"' not in line:
-            raise SystemExit(f"{caddy}: active defence expression lacks the master switch: {line.strip()}")
-    if re.search(r"\{\$CLEWLESS_[A-Z_]+:(?!false\})", line):
-        raise SystemExit(f"{caddy}: active defence switch has a non-false default: {line.strip()}")
-print("active defence defaults: ok")
-PYTHON
-
-for canary in preview source; do
-  echo "==> benchmarks/test-$canary-canary.sh"
-  sh "benchmarks/test-$canary-canary.sh"
-done
+if [ -x export/internal/check-private.sh ]; then
+  export/internal/check-private.sh
+fi
 
 echo "check: ok"

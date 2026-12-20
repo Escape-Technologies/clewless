@@ -5,7 +5,7 @@ package proxy
 import "strings"
 
 // fromSwagger2 rewrites a Swagger 2.0 document in place into the OpenAPI 3
-// shape the rest of clewless reads, so that an upstream such as REDACTED
+// shape the rest of clewless reads, so that a Swagger 2 upstream
 // (/swagger.v1.json) gets decoys derived from its own API. Only what the
 // route table and the decoy generator use is converted: paths gain the
 // basePath, shared responses and body parameters are inlined as JSON content,

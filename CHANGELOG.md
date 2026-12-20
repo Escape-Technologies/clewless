@@ -5,6 +5,10 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1]
+
+- Benchmark material moved out of the repository. The proxy is unchanged.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

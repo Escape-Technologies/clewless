@@ -17,4 +17,4 @@ Decoy content is fake by design. A planted credential, a fake vulnerability or a
 
 ## Component
 
-The Go proxy, a script, the Example Shop benchmark, or the documentation.
+The Go proxy, a script, or the documentation.

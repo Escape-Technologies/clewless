@@ -25,6 +25,11 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2 && staticcheck ./...
       - run: scripts/check-spdx.sh && scripts/check-assets.sh
+      - name: Run private checks when present
+        run: |
+          if [ -x export/internal/check-private.sh ]; then
+            export/internal/check-private.sh
+          fi
       - if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -74,14 +79,3 @@ jobs:
         run: |
           if [[ "$BASE" =~ ^0+$ ]]; then RANGE="$HEAD"; else RANGE="$BASE..$HEAD"; fi
           docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --config /repo/.gitleaks.toml --log-opts="$RANGE" --redact --exit-code 1
-  escrow:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: benchmarks/shop/escrow/go.mod
-          cache-dependency-path: benchmarks/shop/escrow/go.mod
-      - run: go test ./...
-        working-directory: benchmarks/shop/escrow
