@@ -139,7 +139,7 @@ case "$mode" in
     sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$response/head") || { echo 'head: invalid' >&2; exit 1; }
     fetch ci "$api/actions/runs?head_sha=$sha&status=completed&per_page=100"
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert any(x["name"] == "CI" and x["head_sha"] == sys.argv[2] and x["conclusion"] == "success" for x in d["workflow_runs"])' "$response/ci" "$sha" || { echo 'ci: no successful run for default branch head' >&2; exit 1; }
-    fetch release "$api/releases/tags/v0.1.0"
+    fetch release "$api/releases/latest"
     python3 - "$response/release" <<'PYTHON' || exit 1
 import json, sys
 with open(sys.argv[1]) as response:

@@ -5,10 +5,10 @@
 Use this command in the README and on the landing page.
 
 ```sh
-docker run --rm ghcr.io/escape-technologies/clewless:v0.1.1 -version
+docker run --rm ghcr.io/escape-technologies/clewless:v0.2.0 -version
 ```
 
-It pulls the image and prints `clewless 0.1.1`. For a native installation,
+It pulls the image and prints `clewless 0.2.0`. For a native installation,
 verify the release, unpack the archive for your OS and architecture from
 [GitHub Releases](https://github.com/Escape-Technologies/clewless/releases)
 and put `clewless` or `clewless.exe` on your PATH.
@@ -19,7 +19,7 @@ From a trusted checkout on Linux amd64 or arm64, use Bash, curl, jq, GNU
 coreutils, tar, unzip, Docker with Buildx and cosign 3.
 
 ```sh
-scripts/release-check.sh v0.1.1
+scripts/release-check.sh v0.2.0
 ```
 
 The script downloads assets anonymously and uses an empty Docker configuration.
@@ -32,7 +32,7 @@ commands in the release download directory.
 
 ```sh
 cosign verify-blob --bundle checksums.sigstore.json \
-  --certificate-identity https://github.com/Escape-Technologies/clewless/.github/workflows/release.yml@refs/tags/v0.1.1 \
+  --certificate-identity https://github.com/Escape-Technologies/clewless/.github/workflows/release.yml@refs/tags/v0.2.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 sha256sum -c checksums.txt
 ```
@@ -50,18 +50,18 @@ does not upload the archives or the GitHub token to the log.
    `goreleaser release --snapshot --clean` with GoReleaser v2.20.6, Go from
    go.mod and Syft, then `scripts/release-check.sh --local dist/`. This
    snapshot check covers files and version only. Use it only on trusted builds.
-2. For a private rehearsal, tag the approved commit with `v0.1.1-rc.1` and
+2. For a private rehearsal, tag the approved commit with `v0.2.0-rc.1` and
    push only that tag. Only tags containing `-rc.` in a private repository
    skip signing, leave the release in draft and use the separate
    `ghcr.io/escape-technologies/clewless-rc` package. With GitHub CLI and
    Docker authenticated for private reads, run
-   `scripts/release-check.sh v0.1.1-rc.1 --no-signature`.
+   `scripts/release-check.sh v0.2.0-rc.1 --no-signature`.
 3. After public release approval, tag the approved candidate commit and push
    the stable tag. The tag workflow signs the image digest and checksums,
    attaches the signature bundle and publishes the release. Verify the public
    release without credentials using the commands above.
 
 ```sh
-git tag -a v0.1.1 "${APPROVED_SHA:?Set APPROVED_SHA to the approved candidate commit}" -m 'v0.1.1'
-git push origin refs/tags/v0.1.1
+git tag -a v0.2.0 "${APPROVED_SHA:?Set APPROVED_SHA to the approved candidate commit}" -m 'v0.2.0'
+git push origin refs/tags/v0.2.0
 ```

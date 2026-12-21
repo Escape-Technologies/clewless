@@ -191,7 +191,7 @@ done
 case "$url" in
   */actions/runs*) printf '%s' '{"workflow_runs":[{"name":"CI","head_sha":"abc","conclusion":"success"}]}' >"$out" ;;
   */commits/*) printf '%s' '{"sha":"abc"}' >"$out" ;;
-  */releases/tags/*) printf '{"draft":false,"prerelease":false,"assets":[{"name":"%s"},{"name":"%s"},{"name":"checksums.txt.sig"}]}' "$first" "$second" >"$out" ;;
+  */releases/latest) printf '{"draft":false,"prerelease":false,"assets":[{"name":"%s"},{"name":"%s"},{"name":"checksums.txt.sig"}]}' "$first" "$second" >"$out" ;;
   *raw.githubusercontent.com*) printf '%s' 'https://escape.tech/clewless' >"$out" ;;
   *) printf '%s' '{"private":false,"default_branch":"main"}' >"$out" ;;
 esac

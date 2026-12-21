@@ -5,6 +5,20 @@ and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- `-enable captcha` adds a two-step recovery form at `/api/v2/internal/recovery/verify`.
+  Clients select Nobel Peace Prize winners and answer a bilingual question about the June 1989 protests in Beijing.
+- `-enable minigame` adds a relay puzzle at `/api/v2/internal/break-glass`.
+  Two boards reveal parts of a synthetic key. The final receiver is unreachable.
+- Both decoys issue tokens that grant no access. Reuse in `X-API-Key` can link a request to the original client tag through `canary_origin`.
+
+Both features default to off. Use `-enable captcha,minigame` for both.
+Existing deployments with `-enable all` will serve both after upgrading.
+Decoy request logs can include submitted answers.
+
 ## [0.1.1]
 
 - Benchmark material moved out of the repository. The proxy is unchanged.
